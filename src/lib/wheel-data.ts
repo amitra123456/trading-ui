@@ -1,18 +1,6 @@
 import fs from "fs";
 import path from "path";
 
-export interface WheelForecastPoint {
-  day: string;
-  date: string;
-  hybrid_exp: number;
-  hybrid_ret_pct: number;
-  q10: number;
-  q25: number;
-  q75: number;
-  q90: number;
-  prob_up: number;
-}
-
 export interface WheelEquityPoint {
   date: string;
   wheel: number;
@@ -32,8 +20,94 @@ export interface WheelEquityMetrics {
   share_mult: number;
 }
 
+export interface WheelLiveOption {
+  strike: number;
+  expiry: string;
+  dte: number;
+  bid: number;
+  ask: number;
+  mid: number;
+  delta: number;
+  iv_pct: number;
+  ann_yield_pct: number;
+  source: string;
+}
+
+export interface WheelDirective {
+  action: string;
+  headline: string;
+  detail: string;
+  option: WheelLiveOption | null;
+}
+
+export interface WheelHistoricalTrade {
+  entry_date: string;
+  exit_date?: string;
+  expiry: string;
+  type: "CALL" | "PUT";
+  occ: string;
+  regime: number;
+  delta_target: number;
+  entry_spot: number;
+  exit_spot?: number;
+  strike: number;
+  contracts: number;
+  entry_px: number;
+  bs_px: number;
+  assigned?: boolean;
+  outcome?: string;
+  prem_usd?: number;
+  net_pnl_usd?: number;
+  source: string;
+}
+
+export interface WheelPositions {
+  state: string;
+  cash_usd: number;
+  stock: {
+    shares: number;
+    avg_cost: number;
+    spot: number;
+    market_value: number;
+    pnl_usd: number;
+    pnl_pct: number;
+  };
+  option: {
+    type: "CALL" | "PUT";
+    occ: string;
+    strike: number;
+    expiry: string;
+    contracts: number;
+    entry_date: string;
+    entry_px: number;
+    mark_px: number;
+    pnl_usd: number;
+    pnl_pct: number;
+    source: string;
+  } | null;
+  total_equity: number;
+  total_pnl_usd: number;
+  total_pnl_pct: number;
+  total_premium_collected: number;
+  alpaca_matched: number;
+  total_closed_trades: number;
+}
+
+export interface WheelRulesSummary {
+  thesis: string;
+  regime_table: {
+    regime: string;
+    condition: string;
+    call_delta: string;
+    cash_action: string;
+  }[];
+  blackout: string;
+  execution: string;
+}
+
 export interface WheelTickerState {
   symbol: string;
+  name?: string;
   sector: string;
   spot: number;
   day_chg_pct: number;
@@ -42,6 +116,7 @@ export interface WheelTickerState {
   ma_levels: Record<string, number>;
   regime: number;
   regime_label: string;
+  regime_reason?: string;
   active_call_delta: number;
   active_call_label: string;
   cash_reentry_rule: string;
@@ -53,9 +128,16 @@ export interface WheelTickerState {
     in_blackout: boolean;
     rule: string;
   };
+  directives?: {
+    if_in_cash: WheelDirective;
+    if_in_shares: WheelDirective;
+  };
+  positions?: WheelPositions;
+  recent_transactions?: WheelHistoricalTrade[];
+  historical_trades?: WheelHistoricalTrade[];
   equity_metrics?: WheelEquityMetrics;
   equity_curve?: WheelEquityPoint[];
-  forecast_summary: {
+  forecast_summary?: {
     as_of_date: string;
     live_iv_pct: number | null;
     day10_date: string;
@@ -67,15 +149,7 @@ export interface WheelTickerState {
     cone_80_high: number;
     prob_up_pct: number;
   } | null;
-  forecast_10d: WheelForecastPoint[];
-  portfolio: {
-    state: string;
-    shares: number;
-    cash: number;
-    wheel_value: number;
-    bh_value: number;
-    premium_collected: number;
-  } | null;
+  rules?: WheelRulesSummary;
   manual_path: string;
 }
 
@@ -93,7 +167,6 @@ const WHEEL_GITHUB_RAW_URL =
   "https://raw.githubusercontent.com/amitra123456/wheel-strategy/main/data/dashboard_state.json";
 
 export async function getWheelDashboard(): Promise<WheelDashboardState | null> {
-  // 1. Primary: Live GitHub raw feed from wheel-strategy repo
   try {
     const headers: Record<string, string> = {};
     if (process.env.GITHUB_TOKEN) {
@@ -110,15 +183,13 @@ export async function getWheelDashboard(): Promise<WheelDashboardState | null> {
     console.error("Failed to fetch wheel dashboard from GitHub raw:", e);
   }
 
-  // 2. Fallback: sibling local wheel_strategy repo during local dev
   try {
     const localPath = path.resolve(process.cwd(), "../wheel_strategy/data/dashboard_state.json");
     if (fs.existsSync(localPath)) {
       return JSON.parse(fs.readFileSync(localPath, "utf-8")) as WheelDashboardState;
     }
-  } catch (e) {
-    // ignore fallback error
+  } catch {
+    // ignore
   }
-
   return null;
 }
