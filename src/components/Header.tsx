@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getFreshness } from "@/lib/data";
-import { formatCountdown, formatScanDate, minutesUntilNextScan, nextScanDate } from "@/lib/schedule";
+import { formatCountdown, formatScanDate, minutesUntilNextScan, nextScanSlot } from "@/lib/schedule";
 import { useEffect, useState } from "react";
 
 interface HeaderProps {
@@ -11,7 +11,7 @@ interface HeaderProps {
   itmCount?: number;
 }
 
-/** Shows when the next scheduled scan runs (NYSE trading days, 3:35 PM ET). */
+/** Shows when the next scheduled scan runs (NYSE trading days, 12:30 PM & 3:30 PM ET). */
 function NextScanBox() {
   // Rendered only after mount so server and browser clocks never disagree during hydration
   const [now, setNow] = useState<Date | null>(null);
@@ -20,21 +20,21 @@ function NextScanBox() {
     const id = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(id);
   }, []);
-  const date = now ? nextScanDate(now) : null;
+  const slot = now ? nextScanSlot(now) : null;
   return (
     <div
       className="flex min-h-[44px] flex-col justify-center rounded-control border border-desk-border bg-desk-card px-3.5 py-1.5 leading-tight"
-      title="The scan runs automatically on NYSE trading days at 3:35 PM Eastern."
+      title="CSP-Scanner and CC-Scanner run automatically on NYSE trading days at 12:30 PM and 3:30 PM Eastern."
     >
       <span className="text-[11px] uppercase tracking-wider text-desk-tertiary">Next scan</span>
       <span className="font-mono text-xs font-semibold text-desk-text whitespace-nowrap">
-        {date ? (
+        {slot ? (
           <>
-            {formatScanDate(date)} · 3:35 PM ET
+            {formatScanDate(slot.date)} · {slot.label}
             <span className="ml-1.5 font-normal text-desk-secondary">({formatCountdown(minutesUntilNextScan(now!))})</span>
           </>
         ) : (
-          "3:35 PM ET"
+          "12:30 & 3:30 PM ET"
         )}
       </span>
     </div>
