@@ -187,16 +187,36 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
           </div>
 
           {/* IF IN SHARES */}
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2">
+          <div
+            className={`rounded-lg border p-4 space-y-2 ${
+              dirShares?.action === "FLUSH_GUARD" || dirShares?.action === "BLACKOUT"
+                ? "border-amber-500/40 bg-amber-500/10"
+                : "border-emerald-500/30 bg-emerald-500/5"
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                📈 If Holding Shares — Covered Call Directive
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  dirShares?.action === "FLUSH_GUARD" || dirShares?.action === "BLACKOUT"
+                    ? "text-amber-300"
+                    : "text-emerald-300"
+                }`}
+              >
+                {dirShares?.action === "FLUSH_GUARD"
+                  ? "🛡️ If Holding Shares — Oversold Flush Guard Active"
+                  : dirShares?.action === "BLACKOUT"
+                  ? "⏸️ If Holding Shares — Pre-Earnings Blackout"
+                  : "📈 If Holding Shares — Covered Call Directive"}
               </span>
-              {dirShares?.option && (
+              {dirShares?.option ? (
                 <span className="rounded bg-desk-bg px-2 py-0.5 font-mono text-[10px] text-desk-secondary border border-desk-border">
                   {dirShares.option.source}
                 </span>
-              )}
+              ) : dirShares?.action === "FLUSH_GUARD" ? (
+                <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300 border border-amber-500/40">
+                  PAUSE 0Δ
+                </span>
+              ) : null}
             </div>
             <div className="font-mono text-sm font-bold text-desk-text">
               {dirShares?.headline || t.active_call_label}
