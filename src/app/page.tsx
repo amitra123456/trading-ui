@@ -7,6 +7,7 @@ import { formatCurrency, formatPercent, formatNumber } from "@/lib/data";
 import SignalChartModal from "@/components/SignalChartModal";
 import SectorFilter, { SectorData } from "@/components/SectorFilter";
 import EquityCurve from "@/components/EquityCurve";
+import MarketRegimeCard, { MarketRegimeData } from "@/components/MarketRegimeCard";
 import EvidencePage from "@/app/evidence/page";
 import RulesPage from "@/app/rules/page";
 
@@ -58,6 +59,20 @@ export default function CspScannerPage() {
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState<"conservative" | "core" | "aggressive" | "custom">("core");
   
+  // Primary CC-Scanner-style Screener Filters
+  const [greenDaysOnly, setGreenDaysOnly] = useState(false);
+  const [topSectorsOnly, setTopSectorsOnly] = useState(false);
+  const [topSectorsN, setTopSectorsN] = useState<number>(4);
+
+  // Market sentiment & sector ranking data (shared with CC-Scanner)
+  const [marketRegime, setMarketRegime] = useState<MarketRegimeData | null>(null);
+  useEffect(() => {
+    fetch("/cc/data/latest.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setMarketRegime(d))
+      .catch(() => setMarketRegime(null));
+  }, []);
+
   // Filter toggle states (all start inactive so full qualified universe is visible, then filter dynamically)
   const [skipEarnings, setSkipEarnings] = useState(false);
   const [redDaysOnly, setRedDaysOnly] = useState(false);
@@ -157,6 +172,26 @@ export default function CspScannerPage() {
     return snapshot.setups.filter((s) => s.news_sentiment?.is_deteriorating).length;
   }, [snapshot]);
 
+  // Map ticker -> sector name from sectorData (and normalize sector names for Top N ranking lookup)
+  const tickerToSector = useMemo(() => {
+    const m: Record<string, string> = {};
+    if (sectorData?.sectors) {
+      for (const [secName, list] of Object.entries(sectorData.sectors)) {
+        for (const r of list) m[r.ticker.toUpperCase()] = secName;
+      }
+    }
+    return m;
+  }, [sectorData]);
+
+  const topRankedSectorNames = useMemo(() => {
+    const ss = marketRegime?.sector_sentiment || {};
+    return new Set(
+      Object.entries(ss)
+        .filter(([, info]) => info.rs_rank <= topSectorsN)
+        .map(([name]) => name.toLowerCase())
+    );
+  }, [marketRegime, topSectorsN]);
+
   // Filter setups based on preset and toggles
   const filteredSetups = useMemo(() => {
     if (!snapshot?.setups) return [];
@@ -166,7 +201,20 @@ export default function CspScannerPage() {
       if (preset === "core" && (s.cushion_pct < 12.0 || s.score < 65)) return false;
       if (preset === "aggressive" && s.cushion_pct < 8.0) return false;
 
-      // Toggle chips
+      // Primary CC-Scanner-style filters: Green days, Top 1-8 sectors, Skip bad news
+      if (greenDaysOnly) {
+        const isGreen =
+          typeof s.day_change_pct === "number"
+            ? s.day_change_pct > 0
+            : s.is_red_day === false;
+        if (!isGreen) return false;
+      }
+      if (topSectorsOnly && topRankedSectorNames.size > 0) {
+        const secName = (tickerToSector[s.ticker.toUpperCase()] || (s as unknown as { sector?: string }).sector || "").toLowerCase();
+        if (!secName || !topRankedSectorNames.has(secName)) return false;
+      }
+
+      // Secondary toggle chips
       if (skipEarnings && s.watchouts?.some((w) => w.title.toLowerCase().includes("earning") || w.detail.toLowerCase().includes("earning"))) return false;
       if (redDaysOnly && (s.is_red_day === false || (typeof s.day_change_pct === "number" && s.day_change_pct >= 0))) return false;
       if (hideHeld && heldTickers.has(s.ticker.toUpperCase())) return false;
@@ -179,7 +227,7 @@ export default function CspScannerPage() {
 
       return true;
     });
-  }, [snapshot, preset, skipEarnings, redDaysOnly, hideHeld, requireMacroVpoc, requireOte618, skipDeterioratingNews, heldTickers, sector, sectorData]);
+  }, [snapshot, preset, greenDaysOnly, topSectorsOnly, topRankedSectorNames, tickerToSector, skipEarnings, redDaysOnly, hideHeld, requireMacroVpoc, requireOte618, skipDeterioratingNews, heldTickers, sector, sectorData]);
 
   const setupTickerSet = useMemo(() => new Set((snapshot?.setups || []).map((s) => s.ticker.toUpperCase())), [snapshot]);
   const heldBackReasons = useMemo(() => {
@@ -287,7 +335,18 @@ export default function CspScannerPage() {
         </div>
       </div>
 
-      {/* Strategy Sub-Navigation Bar (Matches CC-Scanner Layout) */}
+      {/* Top Card: Market Sentiment & Sector Rankings (Identical to CC-Scanner) */}
+      <MarketRegimeCard
+        data={marketRegime}
+        topSectorsOnly={topSectorsOnly}
+        topSectorsN={topSectorsN}
+        onSelectTopN={(rank) => {
+          setTopSectorsN(rank);
+          setTopSectorsOnly(true);
+        }}
+      />
+
+      {/* Strategy Sub-Navigation Bar (Under Market Sentiment & Sector Rankings) */}
       <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-desk-border bg-desk-card p-1.5">
         {(
           [
@@ -326,6 +385,69 @@ export default function CspScannerPage() {
 
       {activeView === "screener" && (
       <>
+      {/* 1. Primary CC-Scanner-Style Filter Bar: Green days, Top 1-8 Sectors Dropdown, Skip Bad News */}
+      <div className="rounded-card border border-desk-border bg-desk-card px-4 py-3 flex flex-wrap items-center gap-5">
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-desk-text cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={greenDaysOnly}
+            onChange={(e) => {
+              setGreenDaysOnly(e.target.checked);
+              if (e.target.checked) setRedDaysOnly(false);
+            }}
+            className="h-4 w-4 rounded border-desk-border accent-emerald-400 cursor-pointer"
+          />
+          <span>Green days</span>
+          <span className="font-normal text-desk-tertiary">(up today)</span>
+        </label>
+
+        <div className="inline-flex items-center gap-2 text-xs font-semibold text-desk-text">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={topSectorsOnly}
+              onChange={(e) => setTopSectorsOnly(e.target.checked)}
+              className="h-4 w-4 rounded border-desk-border accent-desk-accent cursor-pointer"
+            />
+            <span>Top</span>
+          </label>
+          <select
+            aria-label="Number of top sectors"
+            value={topSectorsN}
+            onChange={(e) => {
+              setTopSectorsN(Number(e.target.value));
+              setTopSectorsOnly(true);
+            }}
+            className="rounded-control border border-desk-border bg-desk-bg px-2.5 py-1 font-mono text-xs font-semibold text-desk-text focus:border-desk-accent focus:outline-none"
+          >
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+          <span className="font-normal text-desk-secondary">sectors only</span>
+        </div>
+
+        <label
+          className="inline-flex items-center gap-2 text-xs font-semibold text-desk-text cursor-pointer select-none"
+          title="Exclude stocks whose 5-day news sentiment is negative or deteriorating vs 21-day baseline"
+        >
+          <input
+            type="checkbox"
+            checked={skipDeterioratingNews}
+            onChange={(e) => setSkipDeterioratingNews(e.target.checked)}
+            className="h-4 w-4 rounded border-desk-border accent-rose-400 cursor-pointer"
+          />
+          <span>Skip bad news</span>
+          {deterioratingNewsCount > 0 && (
+            <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${skipDeterioratingNews ? "bg-rose-500/20 text-rose-300 font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
+              {skipDeterioratingNews ? `-${deterioratingNewsCount}` : `${deterioratingNewsCount}`}
+            </span>
+          )}
+        </label>
+      </div>
+
       {/* 2. Preset Segmented Control & Filter Toggles */}
       <div className="rounded-card border border-desk-border bg-desk-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
