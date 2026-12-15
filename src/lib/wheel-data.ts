@@ -57,6 +57,7 @@ export interface WheelHistoricalTrade {
   assigned?: boolean;
   outcome?: string;
   prem_usd?: number;
+  cash_flow_usd?: number;
   net_pnl_usd?: number;
   source: string;
 }

@@ -346,7 +346,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 <th className="px-4 py-2.5 text-right">Real Px</th>
                 <th className="px-4 py-2.5 text-right">Exit Spot</th>
                 <th className="px-4 py-2.5">Outcome</th>
-                <th className="px-4 py-2.5 text-right">Net P&amp;L</th>
+                <th className="px-4 py-2.5 text-right">Credit / Debit</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-desk-border/60 font-mono">
@@ -390,14 +390,10 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   </td>
                   <td
                     className={`px-4 py-2 text-right font-semibold ${
-                      tr.type === "BUY_SHARES"
-                        ? "text-desk-tertiary"
-                        : (tr.net_pnl_usd || 0) >= 0
-                        ? "text-emerald-400"
-                        : "text-rose-400"
+                      (tr.cash_flow_usd ?? tr.prem_usd ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"
                     }`}
                   >
-                    {tr.type === "BUY_SHARES" ? "—" : fmtUsd(tr.net_pnl_usd || 0, true)}
+                    {fmtUsd(tr.cash_flow_usd ?? tr.prem_usd ?? 0, true)}
                   </td>
                 </tr>
               ))}
@@ -461,7 +457,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 <th className="px-4 py-2.5 text-right">BS Px</th>
                 <th className="px-4 py-2.5 text-right">Exit Spot</th>
                 <th className="px-4 py-2.5">Outcome</th>
-                <th className="px-4 py-2.5 text-right">Net P&amp;L</th>
+                <th className="px-4 py-2.5 text-right">Credit / Debit</th>
                 <th className="px-4 py-2.5">Feed</th>
               </tr>
             </thead>
@@ -510,14 +506,10 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   </td>
                   <td
                     className={`px-4 py-2 text-right font-semibold ${
-                      tr.type === "BUY_SHARES"
-                        ? "text-desk-tertiary"
-                        : (tr.net_pnl_usd || 0) >= 0
-                        ? "text-emerald-400"
-                        : "text-rose-400"
+                      (tr.cash_flow_usd ?? tr.prem_usd ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"
                     }`}
                   >
-                    {tr.type === "BUY_SHARES" ? "—" : fmtUsd(tr.net_pnl_usd || 0, true)}
+                    {fmtUsd(tr.cash_flow_usd ?? tr.prem_usd ?? 0, true)}
                   </td>
                   <td className="px-4 py-2">
                     <span
