@@ -10,6 +10,7 @@ import EquityCurve from "@/components/EquityCurve";
 import MarketRegimeCard, { MarketRegimeData } from "@/components/MarketRegimeCard";
 import EvidencePage from "@/app/evidence/page";
 import RulesPage from "@/app/rules/page";
+import AdminDeskPage from "@/app/admin/page";
 
 /** "2026-11-18T15:33:53.98-05:00" -> "Nov 18, 3:33 PM ET" (keeps the ET wall-clock time from the string). */
 function formatAsOf(iso?: string): string {
@@ -54,7 +55,7 @@ function positionView(a: ActiveSignal): { label: string; color: string; detail?:
 }
 
 export default function CspScannerPage() {
-  const [activeView, setActiveView] = useState<"screener" | "open" | "history" | "analysis" | "rules">("screener");
+  const [activeView, setActiveView] = useState<"screener" | "open" | "history" | "analysis" | "rules" | "telemetry">("screener");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState<"conservative" | "core" | "aggressive" | "custom">("core");
@@ -339,6 +340,7 @@ export default function CspScannerPage() {
             { id: "history", label: "History", count: closedTrades.length },
             { id: "analysis", label: "Historical Analysis" },
             { id: "rules", label: "Rules" },
+            { id: "telemetry", label: "Telemetry" },
           ] as const
         ).map((tab) => {
           const isCurrent = activeView === tab.id;
@@ -1504,6 +1506,8 @@ export default function CspScannerPage() {
       {activeView === "analysis" && <EvidencePage />}
 
       {activeView === "rules" && <RulesPage />}
+
+      {activeView === "telemetry" && <AdminDeskPage />}
 
       {/* Daily chart for a clicked setup: signal price and CSP strike lines */}
       <SignalChartModal
