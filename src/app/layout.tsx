@@ -4,8 +4,8 @@ import { Header } from "@/components/Header";
 import { getSnapshot } from "@/lib/server-data";
 
 export const metadata: Metadata = {
-  title: "CSP-Nirvana // Institutional Cash-Secured Put Screener",
-  description: "Deterministic cash-secured put screener, price ladder, and real position tracking.",
+  title: "Trading-UI // Multi-Strategy Options Terminal",
+  description: "Unified options terminal for CSP-Scanner, CC-Scanner, and Adaptive Wheel strategies.",
 };
 
 export default async function RootLayout({

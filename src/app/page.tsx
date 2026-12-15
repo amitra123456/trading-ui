@@ -7,6 +7,8 @@ import { formatCurrency, formatPercent, formatNumber } from "@/lib/data";
 import SignalChartModal from "@/components/SignalChartModal";
 import SectorFilter, { SectorData } from "@/components/SectorFilter";
 import EquityCurve from "@/components/EquityCurve";
+import EvidencePage from "@/app/evidence/page";
+import RulesPage from "@/app/rules/page";
 
 /** "2026-11-18T15:33:53.98-05:00" -> "Nov 18, 3:33 PM ET" (keeps the ET wall-clock time from the string). */
 function formatAsOf(iso?: string): string {
@@ -50,7 +52,8 @@ function positionView(a: ActiveSignal): { label: string; color: string; detail?:
   };
 }
 
-export default function SignalsPage() {
+export default function CspScannerPage() {
+  const [activeView, setActiveView] = useState<"screener" | "open" | "history" | "analysis" | "rules">("screener");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState<"conservative" | "core" | "aggressive" | "custom">("core");
@@ -257,7 +260,7 @@ export default function SignalsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-desk-border pb-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-desk-text">Signals &amp; Candidates</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-desk-text">CSP-Scanner</h1>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border ${
                 snapshot.run?.status === "ok"
@@ -284,6 +287,45 @@ export default function SignalsPage() {
         </div>
       </div>
 
+      {/* Strategy Sub-Navigation Bar (Matches CC-Scanner Layout) */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-desk-border bg-desk-card p-1.5">
+        {(
+          [
+            { id: "screener", label: "Screener", count: filteredSetups.length },
+            { id: "open", label: "Open Trades", count: activeSignals.length },
+            { id: "history", label: "History", count: closedTrades.length },
+            { id: "analysis", label: "Historical Analysis" },
+            { id: "rules", label: "Rules" },
+          ] as const
+        ).map((tab) => {
+          const isCurrent = activeView === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveView(tab.id)}
+              className={`inline-flex items-center gap-2 rounded-control px-4 py-2 text-xs font-semibold transition-all ${
+                isCurrent
+                  ? "bg-desk-accent text-desk-bg shadow-sm"
+                  : "text-desk-secondary hover:bg-desk-raised hover:text-desk-text"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {"count" in tab && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                    isCurrent ? "bg-desk-bg/20 text-desk-bg" : "bg-desk-raised text-desk-secondary"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeView === "screener" && (
+      <>
       {/* 2. Preset Segmented Control & Filter Toggles */}
       <div className="rounded-card border border-desk-border bg-desk-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -932,10 +974,13 @@ export default function SignalsPage() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* ========================================================= */}
       {/* 5. Card 2: Active Open Positions (In-Flight Until 50% TP) */}
       {/* ========================================================= */}
+      {activeView === "open" && (
       <div className="rounded-card border border-desk-border bg-desk-card overflow-hidden space-y-4">
         <div className="p-4 border-b border-desk-border bg-desk-raised/60 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -1256,10 +1301,13 @@ export default function SignalsPage() {
           </table>
         </div>
       </div>
+      )}
 
       {/* ========================================================= */}
       {/* 6. Card 3: Closed Trades & Realized Results               */}
       {/* ========================================================= */}
+      {activeView === "history" && (
+      <>
       <div className="rounded-card border border-desk-border bg-desk-card overflow-hidden space-y-4">
         <div className="p-4 border-b border-desk-border bg-desk-raised/60 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -1542,6 +1590,12 @@ export default function SignalsPage() {
 
       {/* 7. Equity curve of simulated trades, 1 contract each, with a date range slider */}
       <EquityCurve />
+      </>
+      )}
+
+      {activeView === "analysis" && <EvidencePage />}
+
+      {activeView === "rules" && <RulesPage />}
 
       {/* Daily chart for a clicked setup: signal price and CSP strike lines */}
       <SignalChartModal

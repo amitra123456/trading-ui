@@ -46,11 +46,9 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
   const freshness = getFreshness(asOfEt);
 
   const navLinks: { href: string; label: string; badge?: string }[] = [
-    { href: "/", label: "Signals" },
+    { href: "/", label: "CSP-Scanner" },
+    { href: "/cc-scanner", label: "CC-Scanner" },
     { href: "/wheel", label: "Wheel" },
-    { href: "/cc-scanner", label: "CC Scanner" },
-    { href: "/evidence", label: "Historical Analysis" },
-    { href: "/rules", label: "Rules" },
     { href: "/admin", label: "Admin" },
   ];
 
@@ -64,7 +62,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
               <path d="m12 6 4 6h-8z" />
               <path d="M12 18v-4" />
             </svg>
-            <span className="text-base font-bold tracking-wider">CSP-Nirvana</span>
+            <span className="text-base font-bold tracking-wider">Trading-UI</span>
           </Link>
 
           <nav className="flex items-center gap-1 sm:gap-2">
