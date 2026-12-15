@@ -26,7 +26,7 @@ function fmtUsd(v: number, signed = false): string {
 
 export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
   const [selectedSymbol, setSelectedSymbol] = useState<string>(data.tickers[0]?.symbol || "GOOG");
-  const [tradeFilter, setTradeFilter] = useState<"ALL" | "CALL" | "PUT" | "ASSIGNED" | "EXPIRED">("ALL");
+  const [tradeFilter, setTradeFilter] = useState<"ALL" | "CALL" | "PUT" | "BUY_SHARES" | "ASSIGNED" | "EXPIRED">("ALL");
 
   const t: WheelTickerState =
     data.tickers.find((x) => x.symbol === selectedSymbol) || data.tickers[0];
@@ -36,8 +36,9 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
     return allTrades.filter((tr) => {
       if (tradeFilter === "CALL") return tr.type === "CALL";
       if (tradeFilter === "PUT") return tr.type === "PUT";
+      if (tradeFilter === "BUY_SHARES") return tr.type === "BUY_SHARES";
       if (tradeFilter === "ASSIGNED") return Boolean(tr.assigned);
-      if (tradeFilter === "EXPIRED") return !tr.assigned;
+      if (tradeFilter === "EXPIRED") return tr.type !== "BUY_SHARES" && !tr.assigned;
       return true;
     });
   }, [allTrades, tradeFilter]);
@@ -356,22 +357,32 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   <td className="px-4 py-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        tr.type === "CALL" ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"
+                        tr.type === "BUY_SHARES"
+                          ? "bg-violet-500/20 text-violet-300"
+                          : tr.type === "CALL"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-sky-500/15 text-sky-300"
                       }`}
                     >
-                      {tr.type} {tr.delta_target}Δ
+                      {tr.type === "BUY_SHARES" ? "BUY SHARES" : `${tr.type} ${tr.delta_target}Δ`}
                     </span>
                   </td>
                   <td className="px-4 py-2 text-desk-tertiary">R{tr.regime}</td>
-                  <td className="px-4 py-2 text-right text-desk-text">${tr.strike.toFixed(2)}</td>
+                  <td className="px-4 py-2 text-right text-desk-text">
+                    {tr.type === "BUY_SHARES" ? `${tr.contracts.toLocaleString()} sh` : `$${tr.strike.toFixed(2)}`}
+                  </td>
                   <td className="px-4 py-2 text-right text-desk-text">${tr.entry_px.toFixed(2)}</td>
                   <td className="px-4 py-2 text-right text-desk-secondary">
-                    {typeof tr.exit_spot === "number" ? `$${tr.exit_spot.toFixed(2)}` : "—"}
+                    {tr.type === "BUY_SHARES" ? "—" : typeof tr.exit_spot === "number" ? `$${tr.exit_spot.toFixed(2)}` : "—"}
                   </td>
                   <td className="px-4 py-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        tr.assigned ? "bg-amber-500/15 text-amber-300" : "bg-emerald-500/10 text-emerald-300"
+                        tr.type === "BUY_SHARES"
+                          ? "bg-violet-500/15 text-violet-300"
+                          : tr.assigned
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-emerald-500/10 text-emerald-300"
                       }`}
                     >
                       {tr.outcome || (tr.assigned ? "ASSIGNED" : "EXPIRED OTM")}
@@ -379,10 +390,14 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   </td>
                   <td
                     className={`px-4 py-2 text-right font-semibold ${
-                      (tr.net_pnl_usd || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
+                      tr.type === "BUY_SHARES"
+                        ? "text-desk-tertiary"
+                        : (tr.net_pnl_usd || 0) >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
                     }`}
                   >
-                    {fmtUsd(tr.net_pnl_usd || 0, true)}
+                    {tr.type === "BUY_SHARES" ? "—" : fmtUsd(tr.net_pnl_usd || 0, true)}
                   </td>
                 </tr>
               ))}
@@ -416,7 +431,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {(["ALL", "CALL", "PUT", "ASSIGNED", "EXPIRED"] as const).map((f) => (
+            {(["ALL", "CALL", "PUT", "BUY_SHARES", "ASSIGNED", "EXPIRED"] as const).map((f) => (
               <button
                 key={f}
                 type="button"
@@ -427,7 +442,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                     : "border-desk-border bg-desk-bg text-desk-secondary hover:text-desk-text"
                 }`}
               >
-                {f === "ALL" ? `All (${allTrades.length})` : f}
+                {f === "ALL" ? `All (${allTrades.length})` : f === "BUY_SHARES" ? "BUY SHARES" : f}
               </button>
             ))}
           </div>
@@ -458,24 +473,36 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   <td className="px-4 py-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        tr.type === "CALL" ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"
+                        tr.type === "BUY_SHARES"
+                          ? "bg-violet-500/20 text-violet-300"
+                          : tr.type === "CALL"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-sky-500/15 text-sky-300"
                       }`}
                     >
-                      {tr.type} {tr.delta_target}Δ
+                      {tr.type === "BUY_SHARES" ? "BUY SHARES" : `${tr.type} ${tr.delta_target}Δ`}
                     </span>
                   </td>
                   <td className="px-4 py-2 text-desk-tertiary">R{tr.regime}</td>
                   <td className="px-4 py-2 text-right text-desk-secondary">${tr.entry_spot.toFixed(2)}</td>
-                  <td className="px-4 py-2 text-right text-desk-text">${tr.strike.toFixed(2)}</td>
+                  <td className="px-4 py-2 text-right text-desk-text">
+                    {tr.type === "BUY_SHARES" ? `${tr.contracts.toLocaleString()} sh` : `$${tr.strike.toFixed(2)}`}
+                  </td>
                   <td className="px-4 py-2 text-right font-semibold text-desk-text">${tr.entry_px.toFixed(2)}</td>
-                  <td className="px-4 py-2 text-right text-desk-tertiary">${tr.bs_px.toFixed(2)}</td>
+                  <td className="px-4 py-2 text-right text-desk-tertiary">
+                    {tr.type === "BUY_SHARES" ? "—" : `$${tr.bs_px.toFixed(2)}`}
+                  </td>
                   <td className="px-4 py-2 text-right text-desk-secondary">
-                    {typeof tr.exit_spot === "number" ? `$${tr.exit_spot.toFixed(2)}` : "—"}
+                    {tr.type === "BUY_SHARES" ? "—" : typeof tr.exit_spot === "number" ? `$${tr.exit_spot.toFixed(2)}` : "—"}
                   </td>
                   <td className="px-4 py-2 whitespace-nowrap">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        tr.assigned ? "bg-amber-500/15 text-amber-300" : "bg-emerald-500/10 text-emerald-300"
+                        tr.type === "BUY_SHARES"
+                          ? "bg-violet-500/15 text-violet-300"
+                          : tr.assigned
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-emerald-500/10 text-emerald-300"
                       }`}
                     >
                       {tr.outcome}
@@ -483,15 +510,23 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   </td>
                   <td
                     className={`px-4 py-2 text-right font-semibold ${
-                      (tr.net_pnl_usd || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
+                      tr.type === "BUY_SHARES"
+                        ? "text-desk-tertiary"
+                        : (tr.net_pnl_usd || 0) >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
                     }`}
                   >
-                    {fmtUsd(tr.net_pnl_usd || 0, true)}
+                    {tr.type === "BUY_SHARES" ? "—" : fmtUsd(tr.net_pnl_usd || 0, true)}
                   </td>
                   <td className="px-4 py-2">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        tr.source === "ALPACA" ? "bg-emerald-500/15 text-emerald-300" : "bg-desk-raised text-desk-tertiary"
+                        tr.source === "ALPACA"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : tr.source === "SPOT"
+                          ? "bg-violet-500/15 text-violet-300"
+                          : "bg-desk-raised text-desk-tertiary"
                       }`}
                     >
                       {tr.source}

@@ -44,7 +44,7 @@ export interface WheelHistoricalTrade {
   entry_date: string;
   exit_date?: string;
   expiry: string;
-  type: "CALL" | "PUT";
+  type: "CALL" | "PUT" | "BUY_SHARES";
   occ: string;
   regime: number;
   delta_target: number;
@@ -73,7 +73,7 @@ export interface WheelPositions {
     pnl_pct: number;
   };
   option: {
-    type: "CALL" | "PUT";
+    type: "CALL" | "PUT" | "BUY_SHARES";
     occ: string;
     strike: number;
     expiry: string;
