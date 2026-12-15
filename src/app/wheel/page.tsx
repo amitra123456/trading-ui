@@ -1,4 +1,5 @@
 import { Header } from "@/components/Header";
+import { WheelEquityChart } from "@/components/WheelEquityChart";
 import { getWheelDashboard, WheelTickerState } from "@/lib/wheel-data";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +72,10 @@ function TickerCard({ t }: { t: WheelTickerState }) {
           </span>
         ))}
       </div>
+
+      {t.equity_curve && t.equity_metrics && (
+        <WheelEquityChart symbol={t.symbol} curve={t.equity_curve} metrics={t.equity_metrics} />
+      )}
 
       {fc && (
         <div className="rounded-lg border border-desk-border/70 bg-desk-bg/60 p-3 text-xs">
@@ -146,7 +151,7 @@ export default async function WheelPage() {
             is private, configure <code>GITHUB_TOKEN</code> in Vercel environment variables.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {data.tickers.map((t) => (
               <TickerCard key={t.symbol} t={t} />
             ))}

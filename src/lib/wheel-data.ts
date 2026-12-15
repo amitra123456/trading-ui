@@ -13,6 +13,25 @@ export interface WheelForecastPoint {
   prob_up: number;
 }
 
+export interface WheelEquityPoint {
+  date: string;
+  wheel: number;
+  bh: number;
+}
+
+export interface WheelEquityMetrics {
+  window: string;
+  init_cash: number;
+  wheel_final: number;
+  bh_final: number;
+  wheel_cagr_pct: number;
+  bh_cagr_pct: number;
+  wheel_dd_pct: number;
+  bh_dd_pct: number;
+  wheel_sharpe: number;
+  share_mult: number;
+}
+
 export interface WheelTickerState {
   symbol: string;
   sector: string;
@@ -34,6 +53,8 @@ export interface WheelTickerState {
     in_blackout: boolean;
     rule: string;
   };
+  equity_metrics?: WheelEquityMetrics;
+  equity_curve?: WheelEquityPoint[];
   forecast_summary: {
     as_of_date: string;
     live_iv_pct: number | null;
