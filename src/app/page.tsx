@@ -192,16 +192,10 @@ export default function CspScannerPage() {
     );
   }, [marketRegime, topSectorsN]);
 
-  // Filter setups based on preset and toggles
+  // Filter setups using the primary Screener controls: Green days, Top 1-8 sectors, Skip bad news
   const filteredSetups = useMemo(() => {
     if (!snapshot?.setups) return [];
     return snapshot.setups.filter((s) => {
-      // Preset gates
-      if (preset === "conservative" && (s.cushion_pct < 15.0 || s.score < 70)) return false;
-      if (preset === "core" && (s.cushion_pct < 12.0 || s.score < 65)) return false;
-      if (preset === "aggressive" && s.cushion_pct < 8.0) return false;
-
-      // Primary CC-Scanner-style filters: Green days, Top 1-8 sectors, Skip bad news
       if (greenDaysOnly) {
         const isGreen =
           typeof s.day_change_pct === "number"
@@ -213,21 +207,11 @@ export default function CspScannerPage() {
         const secName = (tickerToSector[s.ticker.toUpperCase()] || (s as unknown as { sector?: string }).sector || "").toLowerCase();
         if (!secName || !topRankedSectorNames.has(secName)) return false;
       }
-
-      // Secondary toggle chips
-      if (skipEarnings && s.watchouts?.some((w) => w.title.toLowerCase().includes("earning") || w.detail.toLowerCase().includes("earning"))) return false;
-      if (redDaysOnly && (s.is_red_day === false || (typeof s.day_change_pct === "number" && s.day_change_pct >= 0))) return false;
-      if (hideHeld && heldTickers.has(s.ticker.toUpperCase())) return false;
-      if (requireMacroVpoc && !(typeof s.levels?.macro_vpoc === "number" && s.strike <= s.levels.macro_vpoc)) return false;
-      if (requireOte618 && !(typeof s.levels?.ote_618 === "number" && s.strike <= s.levels.ote_618)) return false;
       if (skipDeterioratingNews && s.news_sentiment?.is_deteriorating) return false;
-
-      // Sector chip
-      if (sector && sectorData && !(sectorData.sectors[sector] || []).some((r) => r.ticker === s.ticker.toUpperCase())) return false;
 
       return true;
     });
-  }, [snapshot, preset, greenDaysOnly, topSectorsOnly, topRankedSectorNames, tickerToSector, skipEarnings, redDaysOnly, hideHeld, requireMacroVpoc, requireOte618, skipDeterioratingNews, heldTickers, sector, sectorData]);
+  }, [snapshot, greenDaysOnly, topSectorsOnly, topRankedSectorNames, tickerToSector, skipDeterioratingNews]);
 
   const setupTickerSet = useMemo(() => new Set((snapshot?.setups || []).map((s) => s.ticker.toUpperCase())), [snapshot]);
   const heldBackReasons = useMemo(() => {
@@ -448,152 +432,10 @@ export default function CspScannerPage() {
         </label>
       </div>
 
-      {/* 2. Preset Segmented Control & Filter Toggles */}
-      <div className="rounded-card border border-desk-border bg-desk-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center rounded-control bg-desk-bg p-1 border border-desk-border">
-            {(["conservative", "core", "aggressive", "custom"] as const).map((p) => (
-              <button
-                key={p}
-                onClick={() => setPreset(p)}
-                className={`min-h-[36px] rounded-control px-3.5 py-1.5 text-xs font-semibold capitalize transition-all ${
-                  preset === p
-                    ? "bg-desk-raised text-desk-text shadow-sm"
-                    : "text-desk-secondary hover:text-desk-text"
-                }`}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setSkipEarnings(!skipEarnings)}
-              className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-control px-3 py-1.5 text-xs font-semibold border transition-all ${
-                skipEarnings
-                  ? "bg-amber-500/15 border-amber-500/50 text-amber-400 shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Filter out stocks with upcoming earnings announcements"
-            >
-              <span className={`w-2 h-2 rounded-full ${skipEarnings ? "bg-amber-400" : "bg-desk-border"}`} />
-              Skip earnings weeks
-              {earningsHoldCount > 0 && (
-                <span className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${skipEarnings ? "bg-amber-500/20 text-amber-300 font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
-                  {skipEarnings ? `-${earningsHoldCount}` : `${earningsHoldCount}`}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setRedDaysOnly(!redDaysOnly)}
-              className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-control px-3 py-1.5 text-xs font-semibold border transition-all ${
-                redDaysOnly
-                  ? "bg-rose-500/15 border-rose-500/50 text-rose-400 shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Only show stocks having a red day / pullback"
-            >
-              <span className={`w-2 h-2 rounded-full ${redDaysOnly ? "bg-rose-400" : "bg-desk-border"}`} />
-              Red days only
-            </button>
-            <button
-              onClick={() => setHideHeld(!hideHeld)}
-              className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-control px-3 py-1.5 text-xs font-semibold border transition-all ${
-                hideHeld
-                  ? "bg-desk-accent/15 border-desk-accent/50 text-desk-accent shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Hide stocks where you already hold open positions"
-            >
-              <span className={`w-2 h-2 rounded-full ${hideHeld ? "bg-desk-accent" : "bg-desk-border"}`} />
-              Hide names I hold
-              {heldInUniverseCount > 0 && (
-                <span className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${hideHeld ? "bg-desk-accent/20 text-desk-accent font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
-                  {hideHeld ? `-${heldInUniverseCount}` : `${heldInUniverseCount} held`}
-                </span>
-              )}
-            </button>
-            <label
-              className={`min-h-[36px] inline-flex items-center gap-2 rounded-control px-3 py-1.5 text-xs font-semibold border cursor-pointer select-none transition-all ${
-                requireMacroVpoc
-                  ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300 shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Backtest-verified filter: cuts 63% of OOS losers while keeping 87% of profit"
-            >
-              <input
-                type="checkbox"
-                checked={requireMacroVpoc}
-                onChange={(e) => setRequireMacroVpoc(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-desk-border accent-emerald-400 cursor-pointer"
-              />
-              <span>Strike ≤ Macro VPOC (252d)</span>
-              <span className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${requireMacroVpoc ? "bg-emerald-500/20 text-emerald-200 font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
-                {macroVpocPassCount}
-              </span>
-            </label>
-            <label
-              className={`min-h-[36px] inline-flex items-center gap-2 rounded-control px-3 py-1.5 text-xs font-semibold border cursor-pointer select-none transition-all ${
-                requireOte618
-                  ? "bg-sky-500/15 border-sky-500/50 text-sky-300 shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Backtest-verified filter: cuts 40% of OOS losers while keeping 89% of profit"
-            >
-              <input
-                type="checkbox"
-                checked={requireOte618}
-                onChange={(e) => setRequireOte618(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-desk-border accent-sky-400 cursor-pointer"
-              />
-              <span>Strike ≤ OTE 0.618</span>
-              <span className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${requireOte618 ? "bg-sky-500/20 text-sky-200 font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
-                {ote618PassCount}
-              </span>
-            </label>
-            <label
-              className={`min-h-[36px] inline-flex items-center gap-2 rounded-control px-3 py-1.5 text-xs font-semibold border cursor-pointer select-none transition-all ${
-                skipDeterioratingNews
-                  ? "bg-rose-500/15 border-rose-500/50 text-rose-300 shadow-sm"
-                  : "bg-desk-bg border-desk-border text-desk-secondary hover:text-desk-text hover:border-desk-borderHover"
-              }`}
-              title="Exclude stocks whose 5-day news sentiment is negative (≤ -15) or deteriorating vs 21-day baseline (Δ ≤ -10)"
-            >
-              <input
-                type="checkbox"
-                checked={skipDeterioratingNews}
-                onChange={(e) => setSkipDeterioratingNews(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-desk-border accent-rose-400 cursor-pointer"
-              />
-              <span>Skip deteriorating news</span>
-              <span className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${skipDeterioratingNews ? "bg-rose-500/20 text-rose-200 font-bold" : "bg-desk-raised text-desk-tertiary"}`}>
-                {deterioratingNewsCount > 0 ? (skipDeterioratingNews ? `-${deterioratingNewsCount}` : `${deterioratingNewsCount} flagged`) : "0"}
-              </span>
-            </label>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between text-xs text-desk-tertiary pt-1 border-t border-desk-border/50">
-          <span>{presetRules[preset]}</span>
-          <Link href="/rules" className="text-desk-accent hover:underline">
-            Edit rules
-          </Link>
-        </div>
-
-        <SectorFilter
-          data={sectorData}
-          selected={sector}
-          onSelect={setSector}
-          setupTickers={setupTickerSet}
-          heldBack={heldBackReasons}
-        />
-      </div>
-
-      {/* 4. Main 2-Column Grid (Card 1: Table + Right Rail) */}
-      <div className="flex flex-col lg:flex-row gap-5 items-start">
+      {/* 2. Full-Width Qualified Setups Table */}
+      <div className="w-full">
         {/* Setups Table: Card 1 */}
-        <div className="flex-1 min-w-0 rounded-card border border-desk-border bg-desk-card overflow-hidden">
+        <div className="w-full min-w-0 rounded-card border border-desk-border bg-desk-card overflow-hidden">
           <div className="p-4 border-b border-desk-border bg-desk-raised/60 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-desk-text uppercase tracking-wider flex items-center gap-2">
@@ -1037,62 +879,6 @@ export default function CspScannerPage() {
                 )}
               </tbody>
             </table>
-          </div>
-        </div>
-
-        {/* Right Rail: Portfolio Impact & Held Back (Narrower & Smaller Fonts) */}
-        <div className="w-full lg:w-60 xl:w-64 shrink-0 space-y-3.5">
-          {/* "If you take all N" card */}
-          <div className="rounded-card border border-desk-border bg-desk-card p-3.5 space-y-3">
-            <h2 className="text-xs font-bold text-desk-text uppercase tracking-wider">
-              If you take all {filteredSetups.length}
-            </h2>
-
-            <div className="space-y-2.5 font-mono text-xs">
-              <div>
-                <span className="text-[11px] text-desk-tertiary block uppercase">Cash collateral</span>
-                <span className="text-sm font-bold text-desk-text">{formatCurrency(totals.totalCash)}</span>
-              </div>
-
-              <div>
-                <span className="text-[11px] text-desk-tertiary block uppercase">Credit collected</span>
-                <span className="text-sm font-bold text-desk-accent">{formatCurrency(totals.totalCredit)}</span>
-              </div>
-
-              <div>
-                <span className="text-[11px] text-desk-tertiary block uppercase">Avg return / cycle</span>
-                <span className="text-xs font-bold text-desk-text">{totals.avgRoc.toFixed(2)}%</span>
-              </div>
-            </div>
-
-            {filteredSetups.length > 5 && (
-              <div className="rounded-control bg-desk-caution/10 border border-desk-caution/30 p-2 text-[11px] text-desk-cautionText font-sans leading-tight">
-                ⚠️ Sector concentration warning: taking all {filteredSetups.length} setups exceeds recommended collateral cap.
-              </div>
-            )}
-          </div>
-
-          {/* "Held Back · N" card */}
-          <div className="rounded-card border border-desk-border bg-desk-card p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold text-desk-text uppercase tracking-wider">
-                Held back &middot; {snapshot.held_back?.length || 0}
-              </h2>
-              <span className="text-[11px] text-desk-tertiary">Gates</span>
-            </div>
-
-            <div className="divide-y divide-desk-border/60 max-h-72 overflow-y-auto pr-1">
-              {(!snapshot.held_back || snapshot.held_back.length === 0) ? (
-                <div className="text-[11px] text-desk-secondary py-2">No candidates held back.</div>
-              ) : (
-                snapshot.held_back.slice(0, 10).map((h, i) => (
-                  <div key={i} className="py-2 text-[11px]">
-                    <span className="font-mono font-bold text-desk-accent text-xs">{h.ticker}</span>
-                    <p className="text-desk-secondary text-[11px] leading-tight mt-0.5">{h.reason}</p>
-                  </div>
-                ))
-              )}
-            </div>
           </div>
         </div>
       </div>
