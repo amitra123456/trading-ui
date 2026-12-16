@@ -37,6 +37,7 @@ export interface WheelDirective {
   action: string;
   headline: string;
   detail: string;
+  target_delta_label?: string;
   option: WheelLiveOption | null;
 }
 
@@ -59,6 +60,7 @@ export interface WheelHistoricalTrade {
   prem_usd?: number;
   cash_flow_usd?: number;
   net_pnl_usd?: number;
+  equity_after_usd?: number;
   source: string;
 }
 
@@ -72,6 +74,8 @@ export interface WheelPositions {
     market_value: number;
     pnl_usd: number;
     pnl_pct: number;
+    bh_shares?: number;
+    bh_market_value?: number;
   };
   option: {
     type: "CALL" | "PUT" | "BUY_SHARES";

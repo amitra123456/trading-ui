@@ -4,16 +4,29 @@ import React, { useMemo, useState } from "react";
 import { WheelDashboardState, WheelTickerState } from "@/lib/wheel-data";
 import { WheelEquityChart } from "@/components/WheelEquityChart";
 
-function regimeBadgeClasses(regime: number): string {
+function regimeSliderPct(regime: number): number {
   switch (regime) {
     case 1:
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+      return 90;
     case 2:
-      return "bg-sky-500/15 text-sky-300 border-sky-500/30";
+      return 64;
     case 3:
-      return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+      return 38;
     default:
-      return "bg-rose-500/15 text-rose-300 border-rose-500/30";
+      return 12;
+  }
+}
+
+function regimeTextColor(regime: number): string {
+  switch (regime) {
+    case 1:
+      return "text-emerald-400";
+    case 2:
+      return "text-sky-300";
+    case 3:
+      return "text-amber-300";
+    default:
+      return "text-rose-400";
   }
 }
 
@@ -22,6 +35,12 @@ function fmtUsd(v: number, signed = false): string {
   const str = `$${abs.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
   if (!signed) return v < 0 ? `-${str}` : str;
   return v >= 0 ? `+${str}` : `-${str}`;
+}
+
+function fmtMaLabel(key: string): string {
+  const m = key.match(/^(EMA|SMA)(\d+)$/i);
+  if (!m) return key;
+  return `${m[2]}-Day ${m[1].toUpperCase()}`;
 }
 
 export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
@@ -47,6 +66,24 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
   const dirCash = t.directives?.if_in_cash;
   const dirShares = t.directives?.if_in_shares;
   const isUp = t.day_chg_pct >= 0;
+  const sliderPct = regimeSliderPct(t.regime);
+  const isCallPaused =
+    dirShares?.action === "FLUSH_GUARD" ||
+    dirShares?.action === "SURGE_GUARD" ||
+    dirShares?.action === "LOWVOL_GUARD" ||
+    dirShares?.action === "BLACKOUT";
+
+  // Fallback for Buy & Hold shares/value if an older JSON snapshot is loaded
+  const bhShares =
+    typeof pos?.stock.bh_shares === "number"
+      ? pos.stock.bh_shares
+      : t.equity_metrics && t.spot > 0
+      ? t.equity_metrics.bh_final / t.spot
+      : 0;
+  const bhMarketValue =
+    typeof pos?.stock.bh_market_value === "number"
+      ? pos.stock.bh_market_value
+      : t.equity_metrics?.bh_final ?? 0;
 
   return (
     <div className="space-y-6 pb-12">
@@ -55,7 +92,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-desk-text">Adaptive Wheel Desk</h1>
           <p className="mt-1 text-xs text-desk-secondary">
-            100% Real Alpaca Historical Option Bars (2024–2026) · Live Strike Recommendations · Dynamic 0–14d Pre-Earnings Blackout
+            Real Alpaca Historical Option Bars (2024–2026) · Live Strike Recommendations · Dynamic 0–14 Day Pre-Earnings Blackout
           </p>
         </div>
         <div className="font-mono text-xs text-desk-tertiary">
@@ -63,7 +100,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
         </div>
       </div>
 
-      {/* Per-Stock Tab Bar */}
+      {/* 1. Per-Stock Tab Bar (Stock Name Only — No Regime Badges) */}
       <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-desk-border bg-desk-card p-1.5">
         {data.tickers.map((tk) => {
           const active = tk.symbol === t.symbol;
@@ -75,37 +112,54 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 setSelectedSymbol(tk.symbol);
                 setTradeFilter("ALL");
               }}
-              className={`inline-flex items-center gap-2 rounded-control px-4 py-2 text-xs font-bold transition-all ${
+              className={`inline-flex items-center rounded-control px-4 py-2 text-xs font-bold transition-all ${
                 active
                   ? "bg-desk-accent text-desk-bg shadow-sm"
                   : "text-desk-secondary hover:bg-desk-raised hover:text-desk-text"
               }`}
             >
-              <span>{tk.symbol}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
-                  active ? "bg-desk-bg/20 text-desk-bg" : "bg-desk-raised text-desk-secondary"
-                }`}
-              >
-                R{tk.regime}
-              </span>
+              {tk.symbol}
             </button>
           );
         })}
       </div>
 
       {/* ===================================================================== */}
-      {/* CARD 1 (TOP CARD): REGIME + PARAMETERS + IF IN CASH / IF IN SHARES   */}
+      {/* CARD 1: REGIME SLIDER + STOCK NAME & PRICE + IF IN CASH / SHARES      */}
       {/* ===================================================================== */}
-      <section className="rounded-card border border-desk-border bg-desk-card p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
+      <section className="rounded-card border border-desk-border bg-desk-card p-5 space-y-5">
+        {/* Top Row: Regime Slider on Left, Stock Name + Price + Full Volatility on Right */}
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          {/* Regime Slider (Matches CC-Scanner Market Regime Card Style) */}
+          <div className="min-w-[260px] flex-1 max-w-md space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="uppercase tracking-wider font-semibold text-desk-tertiary">Stock Regime</span>
+              <span className="font-mono text-[11px] text-desk-tertiary">Macro Bear → Super Bull</span>
+            </div>
+            <div className={`text-lg font-bold tracking-tight ${regimeTextColor(t.regime)}`}>
+              {t.regime_label}
+            </div>
+            <div className="relative h-2.5 w-full rounded-full overflow-hidden bg-gradient-to-r from-rose-500 via-amber-400 via-sky-400 to-emerald-400">
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full border-2 border-desk-bg bg-white shadow"
+                style={{ left: `${sliderPct}%` }}
+                title={t.regime_label}
+              />
+            </div>
+            <div className="flex items-center justify-between font-mono text-[10px] text-desk-tertiary pt-0.5">
+              <span>Macro Bear</span>
+              <span>Correction</span>
+              <span>Pullback Bull</span>
+              <span>Super Bull</span>
+            </div>
+          </div>
+
+          {/* Right Side: Stock Name, Earnings Badge, Price & Full Volatility Label */}
+          <div className="flex flex-col items-start lg:items-end gap-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-2xl font-bold tracking-tight text-desk-text">
-                {t.symbol} {t.name ? <span className="text-base font-normal text-desk-secondary">· {t.name}</span> : null}
-              </span>
-              <span className={`rounded-full border px-3 py-0.5 text-xs font-semibold ${regimeBadgeClasses(t.regime)}`}>
-                {t.regime_label}
+                {t.symbol}
+                {t.name ? <span className="text-base font-normal text-desk-secondary"> · {t.name}</span> : null}
               </span>
               <span
                 className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${
@@ -115,26 +169,19 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 }`}
               >
                 {t.earnings.in_blackout
-                  ? `⏸️ Blackout (T-${t.earnings.days_to_earnings}d)`
-                  : `Earnings Clear · ${t.earnings.next_date} (T-${t.earnings.days_to_earnings}d)`}
+                  ? `Pre-Earnings Blackout (${t.earnings.days_to_earnings} Days to Earnings)`
+                  : `Earnings Clear · ${t.earnings.next_date} (${t.earnings.days_to_earnings} Days)`}
               </span>
             </div>
-            <p className="text-xs text-desk-secondary">
-              {t.sector} · Engine: <span className="font-mono text-desk-text">{t.ma_engine}</span> · Cadence:{" "}
-              <span className="text-desk-text">{t.active_tranche}</span>
-            </p>
-            {t.regime_reason && (
-              <p className="font-mono text-xs text-sky-300">
-                Qualifying Condition: {t.regime_reason}
-              </p>
-            )}
-          </div>
-
-          <div className="text-right">
-            <div className="font-mono text-2xl font-bold text-desk-text">${t.spot.toFixed(2)}</div>
-            <div className={`font-mono text-xs font-semibold ${isUp ? "text-emerald-400" : "text-rose-400"}`}>
-              {isUp ? "+" : ""}
-              {t.day_chg_pct.toFixed(2)}% today · HV20 {t.hv20_pct.toFixed(1)}%
+            <div className="flex flex-wrap items-baseline gap-3">
+              <span className="font-mono text-2xl font-bold text-desk-text">${t.spot.toFixed(2)}</span>
+              <span className={`font-mono text-xs font-semibold ${isUp ? "text-emerald-400" : "text-rose-400"}`}>
+                {isUp ? "+" : ""}
+                {t.day_chg_pct.toFixed(2)}% today
+              </span>
+              <span className="font-mono text-xs text-desk-secondary">
+                20-Day Historical Volatility: <strong className="text-desk-text">{t.hv20_pct.toFixed(1)}%</strong>
+              </span>
             </div>
           </div>
         </div>
@@ -146,7 +193,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
             const diffPct = ((t.spot / v) - 1) * 100;
             return (
               <div key={k} className="rounded-control border border-desk-border bg-desk-bg px-3 py-1.5">
-                <span className="text-desk-tertiary mr-1.5">{k}</span>
+                <span className="text-desk-tertiary mr-1.5">{fmtMaLabel(k)}</span>
                 <span className="font-semibold text-desk-text">${v.toFixed(2)}</span>
                 <span className={`ml-1.5 text-[11px] ${above ? "text-emerald-400" : "text-rose-400"}`}>
                   ({diffPct >= 0 ? "+" : ""}
@@ -157,42 +204,69 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
           })}
         </div>
 
-        {/* Actionable Directives Inside Top Card: IF IN CASH vs IF IN SHARES */}
-        <div className="grid grid-cols-1 gap-4 border-t border-desk-border/70 pt-4 md:grid-cols-2">
+        {/* Actionable Directives Inside Top Card: IF IN CASH & IF HOLDING SHARES (Tabular) */}
+        <div className="grid grid-cols-1 gap-4 border-t border-desk-border/70 pt-4 lg:grid-cols-2">
           {/* IF IN CASH */}
-          <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-4 space-y-2">
+          <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                💵 If In Cash — Put / Re-Entry Directive
+                If In Cash — Put / Re-Entry Directive
               </span>
-              {dirCash?.option && (
+              {dirCash?.option && dirCash.action === "SELL_PUT" && (
                 <span className="rounded bg-desk-bg px-2 py-0.5 font-mono text-[10px] text-desk-secondary border border-desk-border">
                   {dirCash.option.source}
                 </span>
               )}
             </div>
-            <div className="font-mono text-sm font-bold text-desk-text">
-              {dirCash?.headline || t.cash_reentry_rule}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="border-b border-desk-border/70 text-[10px] uppercase text-desk-tertiary">
+                  <tr>
+                    <th className="py-1.5 pr-3">Current Price</th>
+                    <th className="py-1.5 pr-3">Put Strike</th>
+                    <th className="py-1.5 pr-3">Expiration</th>
+                    <th className="py-1.5 pr-3">Limit Price</th>
+                    <th className="py-1.5 text-right">Target Delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="py-2 pr-3 font-semibold text-desk-text">${t.spot.toFixed(2)}</td>
+                    <td className="py-2 pr-3 font-bold text-desk-text">
+                      {dirCash?.action === "INSTANT_BUY"
+                        ? "Buy Shares Immediately"
+                        : dirCash?.option
+                        ? `$${dirCash.option.strike.toFixed(2)}`
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-3 text-desk-secondary">
+                      {dirCash?.action === "INSTANT_BUY"
+                        ? "Spot"
+                        : dirCash?.option
+                        ? `${dirCash.option.expiry} (${dirCash.option.dte}d)`
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-emerald-400">
+                      {dirCash?.action === "INSTANT_BUY"
+                        ? `$${t.spot.toFixed(2)}`
+                        : dirCash?.option
+                        ? `$${dirCash.option.mid.toFixed(2)}`
+                        : "—"}
+                    </td>
+                    <td className="py-2 text-right font-semibold text-sky-300">
+                      {dirCash?.target_delta_label ||
+                        (dirCash?.action === "INSTANT_BUY" ? "100% (Spot)" : dirCash?.option ? `${Math.round(dirCash.option.delta * 100)}Δ` : "—")}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <p className="text-xs text-desk-secondary">{dirCash?.detail || t.cash_reentry_rule}</p>
-            {dirCash?.option && dirCash.action === "SELL_PUT" && (
-              <div className="flex flex-wrap gap-3 pt-1 font-mono text-[11px] text-desk-secondary">
-                <span>Strike: <strong className="text-desk-text">${dirCash.option.strike.toFixed(2)}</strong></span>
-                <span>Exp: <strong className="text-desk-text">{dirCash.option.expiry}</strong> ({dirCash.option.dte}d)</span>
-                <span>Bid/Ask: <strong className="text-desk-text">${dirCash.option.bid.toFixed(2)} / ${dirCash.option.ask.toFixed(2)}</strong></span>
-                <span>Delta: <strong className="text-desk-text">{dirCash.option.delta.toFixed(2)}</strong></span>
-                <span>Ann Yield: <strong className="text-emerald-400">{dirCash.option.ann_yield_pct.toFixed(1)}%</strong></span>
-              </div>
-            )}
           </div>
 
-          {/* IF IN SHARES */}
+          {/* IF HOLDING SHARES */}
           <div
-            className={`rounded-lg border p-4 space-y-2 ${
-              dirShares?.action === "FLUSH_GUARD" ||
-              dirShares?.action === "SURGE_GUARD" ||
-              dirShares?.action === "LOWVOL_GUARD" ||
-              dirShares?.action === "BLACKOUT"
+            className={`rounded-lg border p-4 space-y-3 ${
+              isCallPaused
                 ? "border-amber-500/40 bg-amber-500/10"
                 : "border-emerald-500/30 bg-emerald-500/5"
             }`}
@@ -200,167 +274,173 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
             <div className="flex items-center justify-between">
               <span
                 className={`text-[11px] font-bold uppercase tracking-wider ${
-                  dirShares?.action === "FLUSH_GUARD" ||
-                  dirShares?.action === "SURGE_GUARD" ||
-                  dirShares?.action === "LOWVOL_GUARD" ||
-                  dirShares?.action === "BLACKOUT"
-                    ? "text-amber-300"
-                    : "text-emerald-300"
+                  isCallPaused ? "text-amber-300" : "text-emerald-300"
                 }`}
               >
                 {dirShares?.action === "FLUSH_GUARD"
-                  ? "🛡️ If Holding Shares — Oversold Flush Guard Active"
+                  ? "If Holding Shares — Oversold Flush Guard Active"
                   : dirShares?.action === "SURGE_GUARD"
-                  ? "🚀 If Holding Shares — R3 Surge Guard Active"
+                  ? "If Holding Shares — Surge Guard Active"
                   : dirShares?.action === "LOWVOL_GUARD"
-                  ? "📉 If Holding Shares — Low-Vol Compression Guard Active"
+                  ? "If Holding Shares — Low-Volatility Guard Active"
                   : dirShares?.action === "BLACKOUT"
-                  ? "⏸️ If Holding Shares — Pre-Earnings Blackout"
-                  : "📈 If Holding Shares — Covered Call Directive"}
+                  ? "If Holding Shares — Pre-Earnings Blackout"
+                  : "If Holding Shares — Covered Call Directive"}
               </span>
               {dirShares?.option ? (
                 <span className="rounded bg-desk-bg px-2 py-0.5 font-mono text-[10px] text-desk-secondary border border-desk-border">
                   {dirShares.option.source}
                 </span>
-              ) : dirShares?.action === "FLUSH_GUARD" ||
-                dirShares?.action === "SURGE_GUARD" ||
-                dirShares?.action === "LOWVOL_GUARD" ? (
+              ) : isCallPaused ? (
                 <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300 border border-amber-500/40">
                   PAUSE 0Δ
                 </span>
               ) : null}
             </div>
-            <div className="font-mono text-sm font-bold text-desk-text">
-              {dirShares?.headline || t.active_call_label}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="border-b border-desk-border/70 text-[10px] uppercase text-desk-tertiary">
+                  <tr>
+                    <th className="py-1.5 pr-3">Current Price</th>
+                    <th className="py-1.5 pr-3">Call Strike</th>
+                    <th className="py-1.5 pr-3">Expiration</th>
+                    <th className="py-1.5 pr-3">Limit Price</th>
+                    <th className="py-1.5 text-right">Target Delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="py-2 pr-3 font-semibold text-desk-text">${t.spot.toFixed(2)}</td>
+                    <td className="py-2 pr-3 font-bold text-desk-text">
+                      {dirShares?.action === "SELL_CALL" && dirShares.option
+                        ? `$${dirShares.option.strike.toFixed(2)}`
+                        : isCallPaused
+                        ? "Pause Calls"
+                        : "Hold Uncapped"}
+                    </td>
+                    <td className="py-2 pr-3 text-desk-secondary">
+                      {dirShares?.action === "SELL_CALL" && dirShares.option
+                        ? `${dirShares.option.expiry} (${dirShares.option.dte}d)`
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-emerald-400">
+                      {dirShares?.action === "SELL_CALL" && dirShares.option
+                        ? `$${dirShares.option.mid.toFixed(2)}`
+                        : "—"}
+                    </td>
+                    <td className="py-2 text-right font-semibold text-emerald-300">
+                      {dirShares?.target_delta_label ||
+                        (dirShares?.action === "SELL_CALL" && dirShares.option
+                          ? `${Math.round(dirShares.option.delta * 100)}Δ`
+                          : "0Δ")}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <p className="text-xs text-desk-secondary">{dirShares?.detail || t.cadence}</p>
-            {dirShares?.option && dirShares.action === "SELL_CALL" && (
-              <div className="flex flex-wrap gap-3 pt-1 font-mono text-[11px] text-desk-secondary">
-                <span>Strike: <strong className="text-desk-text">${dirShares.option.strike.toFixed(2)}</strong></span>
-                <span>Exp: <strong className="text-desk-text">{dirShares.option.expiry}</strong> ({dirShares.option.dte}d)</span>
-                <span>Bid/Ask: <strong className="text-desk-text">${dirShares.option.bid.toFixed(2)} / ${dirShares.option.ask.toFixed(2)}</strong></span>
-                <span>Delta: <strong className="text-desk-text">{dirShares.option.delta.toFixed(2)}</strong></span>
-                <span>Ann Yield: <strong className="text-emerald-400">{dirShares.option.ann_yield_pct.toFixed(1)}%</strong></span>
-              </div>
-            )}
           </div>
         </div>
       </section>
 
       {/* ===================================================================== */}
-      {/* CARD 2: CURRENT POSITIONS (STOCK & OPTIONS + PROFIT/LOSS FOR EACH)    */}
+      {/* CARD 2: STOCK & OPTION POSITIONS (UNIFIED TABULAR CARD)               */}
       {/* ===================================================================== */}
       {pos && (
         <section className="rounded-card border border-desk-border bg-desk-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
-                💼 Current Positions — Stock &amp; Open Option
-              </h2>
-              <p className="text-xs text-desk-secondary mt-0.5">
-                Tracked on $250K Real Alpaca Wheel Ledger · State: <strong className="text-desk-text">{pos.state}</strong> · Total Premium Collected:{" "}
-                <strong className="font-mono text-emerald-400">{fmtUsd(pos.total_premium_collected)}</strong>
-              </p>
-            </div>
-            <div className="text-right font-mono">
-              <div className="text-sm font-bold text-desk-text">Total Equity: {fmtUsd(pos.total_equity)}</div>
-              <div className={`text-xs font-semibold ${pos.total_pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                {fmtUsd(pos.total_pnl_usd, true)} ({pos.total_pnl_pct >= 0 ? "+" : ""}
-                {pos.total_pnl_pct.toFixed(1)}%)
-              </div>
-            </div>
+          <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
+            Current Positions — Stock &amp; Open Option
+          </h2>
+
+          {/* Stock vs Buy & Hold Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="border-b border-desk-border text-[11px] uppercase text-desk-tertiary">
+                <tr>
+                  <th className="py-2 pr-4">Shares</th>
+                  <th className="py-2 pr-4 text-right">Market Value</th>
+                  <th className="py-2 pr-4 text-right">Cash Balance</th>
+                  <th className="py-2 pr-4 text-right">Buy &amp; Hold Shares</th>
+                  <th className="py-2 text-right">Buy &amp; Hold Market Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="py-2.5 pr-4 font-bold text-desk-text">
+                    {pos.stock.shares.toLocaleString("en-US", { maximumFractionDigits: 2 })} {t.symbol}
+                  </td>
+                  <td className="py-2.5 pr-4 text-right font-bold text-emerald-400">
+                    {fmtUsd(pos.stock.market_value)}
+                  </td>
+                  <td className="py-2.5 pr-4 text-right text-desk-secondary">
+                    {fmtUsd(pos.cash_usd)}
+                  </td>
+                  <td className="py-2.5 pr-4 text-right text-desk-secondary">
+                    {bhShares.toLocaleString("en-US", { maximumFractionDigits: 2 })} {t.symbol}
+                  </td>
+                  <td className="py-2.5 text-right font-semibold text-desk-text">
+                    {fmtUsd(bhMarketValue)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {/* Stock Position */}
-            <div className="rounded-lg border border-desk-border bg-desk-bg/60 p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-desk-secondary">Stock Position</span>
-                <span className="font-mono text-xs text-desk-tertiary">Cash: {fmtUsd(pos.cash_usd)}</span>
-              </div>
-              {pos.stock.shares > 0 ? (
-                <div className="grid grid-cols-2 gap-3 font-mono text-xs pt-1">
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Shares Held</span>
-                    <span className="text-sm font-bold text-desk-text">{pos.stock.shares.toLocaleString()} {t.symbol}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Market Value</span>
-                    <span className="text-sm font-bold text-desk-text">{fmtUsd(pos.stock.market_value)}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Avg Cost / Spot</span>
-                    <span className="text-desk-secondary">${pos.stock.avg_cost.toFixed(2)} → ${pos.stock.spot.toFixed(2)}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Stock Unrealized P&amp;L</span>
-                    <span className={`font-bold ${pos.stock.pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                      {fmtUsd(pos.stock.pnl_usd, true)} ({pos.stock.pnl_pct >= 0 ? "+" : ""}
-                      {pos.stock.pnl_pct.toFixed(1)}%)
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-desk-secondary py-2">
-                  Currently in <strong>CASH ({fmtUsd(pos.cash_usd)})</strong> awaiting Put assignment / re-entry.
-                </p>
-              )}
+          {/* Open Option Position Table (Inside the Same Card) */}
+          <div className="border-t border-desk-border/70 pt-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-desk-tertiary mb-2">
+              Open Option Position
             </div>
-
-            {/* Open Option Position */}
-            <div className="rounded-lg border border-desk-border bg-desk-bg/60 p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-desk-secondary">Open Option Leg</span>
-                {pos.option && (
-                  <span className="rounded bg-desk-raised px-2 py-0.5 font-mono text-[10px] text-desk-secondary">
-                    {pos.option.occ}
-                  </span>
-                )}
+            {pos.option ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="border-b border-desk-border text-[11px] uppercase text-desk-tertiary">
+                    <tr>
+                      <th className="py-2 pr-4">Contract</th>
+                      <th className="py-2 pr-4">OCC Symbol</th>
+                      <th className="py-2 pr-4">Expiration</th>
+                      <th className="py-2 pr-4 text-right">Sold Price</th>
+                      <th className="py-2 pr-4 text-right">Mark Price</th>
+                      <th className="py-2 text-right">Option Unrealized P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="py-2.5 pr-4 font-bold text-desk-text">
+                        -{pos.option.contracts}x ${pos.option.strike.toFixed(2)} {pos.option.type}
+                      </td>
+                      <td className="py-2.5 pr-4 text-desk-secondary">{pos.option.occ}</td>
+                      <td className="py-2.5 pr-4 text-desk-secondary">{pos.option.expiry}</td>
+                      <td className="py-2.5 pr-4 text-right text-desk-text">${pos.option.entry_px.toFixed(2)}</td>
+                      <td className="py-2.5 pr-4 text-right text-desk-secondary">${pos.option.mark_px.toFixed(2)}</td>
+                      <td
+                        className={`py-2.5 text-right font-bold ${
+                          pos.option.pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+                        }`}
+                      >
+                        {fmtUsd(pos.option.pnl_usd, true)} ({pos.option.pnl_pct >= 0 ? "+" : ""}
+                        {pos.option.pnl_pct.toFixed(1)}%)
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              {pos.option ? (
-                <div className="grid grid-cols-2 gap-3 font-mono text-xs pt-1">
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Contract</span>
-                    <span className="text-sm font-bold text-desk-text">
-                      -{pos.option.contracts}x ${pos.option.strike.toFixed(2)} {pos.option.type}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Expiry / Opened</span>
-                    <span className="text-desk-secondary">{pos.option.expiry} ({pos.option.entry_date})</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Sold Mid → Mark</span>
-                    <span className="text-desk-secondary">
-                      ${pos.option.entry_px.toFixed(2)} → ${pos.option.mark_px.toFixed(2)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase text-desk-tertiary block">Option Unrealized P&amp;L</span>
-                    <span className={`font-bold ${pos.option.pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                      {fmtUsd(pos.option.pnl_usd, true)} ({pos.option.pnl_pct >= 0 ? "+" : ""}
-                      {pos.option.pnl_pct.toFixed(1)}%)
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-desk-secondary py-2">
-                  No open short option right now (holding shares uncapped or awaiting next roll window).
-                </p>
-              )}
-            </div>
+            ) : (
+              <p className="text-xs text-desk-secondary py-1">
+                No open short option right now (holding shares uncapped or awaiting next roll window).
+              </p>
+            )}
           </div>
         </section>
       )}
 
       {/* ===================================================================== */}
-      {/* CARD 3: RECENT TRANSACTIONS (LAST 10 REAL ALPACA TRADES)              */}
+      {/* CARD 3: RECENT TRANSACTIONS (LATEST 10) + CURRENT EQUITY COLUMN       */}
       {/* ===================================================================== */}
       <section className="rounded-card border border-desk-border bg-desk-card overflow-hidden">
         <div className="border-b border-desk-border bg-desk-raised/60 px-5 py-3.5 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
-              🧾 Recent Transactions (Latest 10)
+              Recent Transactions (Latest 10)
             </h2>
             <p className="text-xs text-desk-secondary mt-0.5">Most recent completed option cycles on {t.symbol}</p>
           </div>
@@ -375,10 +455,11 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 <th className="px-4 py-2.5">Leg</th>
                 <th className="px-4 py-2.5">Regime</th>
                 <th className="px-4 py-2.5 text-right">Strike</th>
-                <th className="px-4 py-2.5 text-right">Real Px</th>
+                <th className="px-4 py-2.5 text-right">Real Price</th>
                 <th className="px-4 py-2.5 text-right">Exit Spot</th>
                 <th className="px-4 py-2.5">Outcome</th>
                 <th className="px-4 py-2.5 text-right">Credit / Debit</th>
+                <th className="px-4 py-2.5 text-right">Current Equity</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-desk-border/60 font-mono">
@@ -427,6 +508,9 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   >
                     {fmtUsd(tr.cash_flow_usd ?? tr.prem_usd ?? 0, true)}
                   </td>
+                  <td className="px-4 py-2 text-right font-semibold text-desk-text">
+                    {typeof tr.equity_after_usd === "number" ? fmtUsd(tr.equity_after_usd) : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -442,13 +526,13 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
       )}
 
       {/* ===================================================================== */}
-      {/* CARD 5: HISTORICAL TRADES (100% REAL ALPACA OPTION BARS LEDGER)       */}
+      {/* CARD 5: HISTORICAL TRADES + CURRENT EQUITY COLUMN                     */}
       {/* ===================================================================== */}
       <section className="rounded-card border border-desk-border bg-desk-card overflow-hidden">
         <div className="border-b border-desk-border bg-desk-raised/60 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
-              📚 Historical Trades — 100% Real Alpaca Option Bars (2024–2026)
+              Historical Trades — Real Alpaca Option Bars (2024–2026)
             </h2>
             <p className="text-xs text-desk-secondary mt-0.5">
               Matched{" "}
@@ -485,12 +569,13 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 <th className="px-4 py-2.5">Regime</th>
                 <th className="px-4 py-2.5 text-right">Entry Spot</th>
                 <th className="px-4 py-2.5 text-right">Strike</th>
-                <th className="px-4 py-2.5 text-right">Real Px</th>
-                <th className="px-4 py-2.5 text-right">BS Px</th>
+                <th className="px-4 py-2.5 text-right">Real Price</th>
+                <th className="px-4 py-2.5 text-right">BS Price</th>
                 <th className="px-4 py-2.5 text-right">Exit Spot</th>
                 <th className="px-4 py-2.5">Outcome</th>
                 <th className="px-4 py-2.5 text-right">Credit / Debit</th>
                 <th className="px-4 py-2.5">Feed</th>
+                <th className="px-4 py-2.5 text-right">Current Equity</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-desk-border/60 font-mono">
@@ -556,6 +641,9 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                       {tr.source}
                     </span>
                   </td>
+                  <td className="px-4 py-2 text-right font-semibold text-desk-text">
+                    {typeof tr.equity_after_usd === "number" ? fmtUsd(tr.equity_after_usd) : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -564,17 +652,14 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
       </section>
 
       {/* ===================================================================== */}
-      {/* CARD 6 (LAST CARD): STRATEGY RULES                                    */}
+      {/* CARD 6 (LAST CARD): STRATEGY RULES (CLEAN TABLE ONLY)                 */}
       {/* ===================================================================== */}
       {t.rules && (
         <section className="rounded-card border border-desk-border bg-desk-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-desk-border/70 pb-3">
-            <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
-                📘 {t.symbol} Strategy Rules ({t.ma_engine})
-              </h2>
-              <p className="text-xs text-desk-secondary mt-1">{t.rules.thesis}</p>
-            </div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
+              {t.symbol} Strategy Rules ({t.ma_engine})
+            </h2>
             <a
               href={`https://github.com/amitra123456/wheel-strategy/blob/main/${t.manual_path}`}
               target="_blank"
@@ -607,25 +692,8 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
               </tbody>
             </table>
           </div>
-
-          <div className="grid grid-cols-1 gap-3 border-t border-desk-border/70 pt-3 text-xs md:grid-cols-3">
-            <div className="rounded-control border border-desk-border bg-desk-bg/60 p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-desk-tertiary">Cadence / Sizing</div>
-              <p className="mt-1 text-desk-secondary">{t.cadence}</p>
-            </div>
-            <div className="rounded-control border border-desk-border bg-desk-bg/60 p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-desk-tertiary">Pre-Earnings Blackout</div>
-              <p className="mt-1 text-desk-secondary">{t.rules.blackout}</p>
-            </div>
-            <div className="rounded-control border border-desk-border bg-desk-bg/60 p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-desk-tertiary">Execution &amp; Compounding</div>
-              <p className="mt-1 text-desk-secondary">{t.rules.execution}</p>
-            </div>
-          </div>
         </section>
       )}
     </div>
   );
 }
-
-export default WheelDeskClient;
