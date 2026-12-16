@@ -694,6 +694,50 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
           </div>
         </section>
       )}
+
+      {/* ===================================================================== */}
+      {/* CARD 7: KEY METRICS EXPLAINED (HV20 & 5-DAY RETURN — 3-COLUMN TABLE)  */}
+      {/* ===================================================================== */}
+      <section className="rounded-card border border-desk-border bg-desk-card p-5 space-y-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-desk-text">
+          Key Guard Metrics Explained
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-desk-border text-[11px] uppercase text-desk-tertiary">
+              <tr>
+                <th className="py-2 pr-4">Metric</th>
+                <th className="py-2 pr-4">What It Means</th>
+                <th className="py-2">Why It Is Important</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-desk-border/60">
+              <tr>
+                <td className="py-2.5 pr-4 font-semibold text-desk-text whitespace-nowrap">
+                  20-Day Historical Volatility (HV20)
+                </td>
+                <td className="py-2.5 pr-4 text-desk-secondary">
+                  Measures how much the stock has actually moved day-to-day over the past 20 trading days (~1 month), expressed as an annualized percentage.
+                </td>
+                <td className="py-2.5 text-desk-secondary">
+                  When volatility compresses too low (e.g. below 20% on GOOG/AMZN or 15% on JPM), option premiums shrink and call strikes sit too close to the stock price — pausing calls avoids getting assigned for pennies right before volatility expands.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2.5 pr-4 font-semibold text-desk-text whitespace-nowrap">
+                  5-Day Return (5D Ret)
+                </td>
+                <td className="py-2.5 pr-4 text-desk-secondary">
+                  The stock&apos;s percentage price change over the past 5 trading days (~1 calendar week): (Today&apos;s Close / Close 5 Days Ago − 1) × 100%.
+                </td>
+                <td className="py-2.5 text-desk-secondary">
+                  Detects sudden short-term extremes: pauses calls during sharp selloffs (Oversold Flush Guard, e.g. ≤ -5% or -6%) so you don&apos;t sell calls at a panic bottom, and pauses R3 calls on sharp rebounds (Surge Guard, ≥ +3% on GOOG) so you don&apos;t cap a V-bottom breakout.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
