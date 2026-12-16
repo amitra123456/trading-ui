@@ -213,7 +213,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                   : dirShares?.action === "SURGE_GUARD"
                   ? "🚀 If Holding Shares — R3 Surge Guard Active"
                   : dirShares?.action === "LOWVOL_GUARD"
-                  ? "📉 If Holding Shares — R1 Low-Vol Compression Guard Active"
+                  ? "📉 If Holding Shares — Low-Vol Compression Guard Active"
                   : dirShares?.action === "BLACKOUT"
                   ? "⏸️ If Holding Shares — Pre-Earnings Blackout"
                   : "📈 If Holding Shares — Covered Call Directive"}
