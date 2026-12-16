@@ -189,7 +189,9 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
           {/* IF IN SHARES */}
           <div
             className={`rounded-lg border p-4 space-y-2 ${
-              dirShares?.action === "FLUSH_GUARD" || dirShares?.action === "BLACKOUT"
+              dirShares?.action === "FLUSH_GUARD" ||
+              dirShares?.action === "SURGE_GUARD" ||
+              dirShares?.action === "BLACKOUT"
                 ? "border-amber-500/40 bg-amber-500/10"
                 : "border-emerald-500/30 bg-emerald-500/5"
             }`}
@@ -197,13 +199,17 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
             <div className="flex items-center justify-between">
               <span
                 className={`text-[11px] font-bold uppercase tracking-wider ${
-                  dirShares?.action === "FLUSH_GUARD" || dirShares?.action === "BLACKOUT"
+                  dirShares?.action === "FLUSH_GUARD" ||
+                  dirShares?.action === "SURGE_GUARD" ||
+                  dirShares?.action === "BLACKOUT"
                     ? "text-amber-300"
                     : "text-emerald-300"
                 }`}
               >
                 {dirShares?.action === "FLUSH_GUARD"
                   ? "🛡️ If Holding Shares — Oversold Flush Guard Active"
+                  : dirShares?.action === "SURGE_GUARD"
+                  ? "🚀 If Holding Shares — R3 Surge Guard Active"
                   : dirShares?.action === "BLACKOUT"
                   ? "⏸️ If Holding Shares — Pre-Earnings Blackout"
                   : "📈 If Holding Shares — Covered Call Directive"}
@@ -212,7 +218,7 @@ export function WheelDeskClient({ data }: { data: WheelDashboardState }) {
                 <span className="rounded bg-desk-bg px-2 py-0.5 font-mono text-[10px] text-desk-secondary border border-desk-border">
                   {dirShares.option.source}
                 </span>
-              ) : dirShares?.action === "FLUSH_GUARD" ? (
+              ) : dirShares?.action === "FLUSH_GUARD" || dirShares?.action === "SURGE_GUARD" ? (
                 <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300 border border-amber-500/40">
                   PAUSE 0Δ
                 </span>
