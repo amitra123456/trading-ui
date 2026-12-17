@@ -49,6 +49,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
     { href: "/", label: "CSP-Scanner" },
     { href: "/cc-scanner", label: "CC-Scanner" },
     { href: "/wheel", label: "Wheel" },
+    { href: "/ira", label: "IRA Plan" },
   ];
 
   return (
