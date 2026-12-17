@@ -116,8 +116,8 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
     let totalInvested = 0;
     const rows = displayedAllocs.map((a) => {
       const targetUsd = (capital * a.weight_pct) / 100;
-      const shares = a.weight_pct > 0 && a.price > 0 ? Math.floor(targetUsd / a.price) : 0;
-      const actualUsd = shares * a.price;
+      const shares = a.weight_pct > 0 && a.price > 0 ? targetUsd / a.price : 0;
+      const actualUsd = targetUsd;
       totalInvested += actualUsd;
       return {
         ...a,
@@ -298,7 +298,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
               2. Today&apos;s Exact Allocation &amp; Shopping List ({strategy.name})
             </h2>
             <p className="text-xs text-desk-secondary">
-              Enter your account balance to see exact dollar amounts and whole shares to hold.
+              Enter your account balance to see exact dollar amounts and fractional shares to hold (100% invested).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -406,7 +406,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                     <th className="pb-2 pr-3 text-right">Share %</th>
                     <th className="pb-2 pr-3 text-right">Target $</th>
                     <th className="pb-2 pr-3 text-right">Price</th>
-                    <th className="pb-2 text-right">Whole Shares</th>
+                    <th className="pb-2 text-right">Est. Shares</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-desk-border/50">
@@ -434,7 +434,9 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                         {fmtUsd(row.price, 2)}
                       </td>
                       <td className="py-2.5 text-right font-mono text-sm font-bold text-desk-accent">
-                        {row.shares.toLocaleString()}
+                        {row.shares > 0
+                          ? row.shares.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })
+                          : "0.000"}
                       </td>
                     </tr>
                   ))}
@@ -452,8 +454,8 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                   ? "Hide inactive (0%) ETFs"
                   : `Show all ${strategy.etf_count} ETFs (including ${strategy.etf_count - activeAllocs.length} inactive)`}
               </button>
-              <span className="font-mono">
-                Leftover cash: <strong className="text-desk-text">{fmtUsd(shoppingList.cashResidual, 2)}</strong>
+              <span className="font-mono text-[11px] text-desk-tertiary">
+                Fractional shares shown · On whole-share brokers (e.g., Schwab), round down.
               </span>
             </div>
 
@@ -706,7 +708,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
           <div className="rounded-lg border border-desk-border/70 bg-desk-header/60 p-3.5">
             <div className="font-bold text-desk-text">Step 3: Use Limit Orders Next Morning</div>
             <p className="mt-1">
-              On the first trading day of the new month between <strong>9:35 and 10:00 AM ET</strong>, sell reduced ETFs first, then buy the new whole-share counts using limit orders.
+              On the first trading day of the new month between <strong>9:35 and 10:00 AM ET</strong>, sell reduced ETFs first, then buy the exact target dollar amounts (or fractional shares; round down if your broker only supports whole ETF shares).
             </p>
           </div>
         </div>
