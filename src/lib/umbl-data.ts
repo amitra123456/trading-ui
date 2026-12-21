@@ -14,6 +14,12 @@ export interface UmblMacroLItem {
   active: boolean;
 }
 
+export interface UmblGlobalEtfItem {
+  ticker: string;
+  region: string;
+  above_sma50: boolean;
+}
+
 export interface UmblMacroState {
   vix: number;
   vix3m: number;
@@ -25,6 +31,20 @@ export interface UmblMacroState {
   rs_pillar_details: UmblMacroPillar[];
   macro_l_pillars: number;
   macro_l_details: UmblMacroLItem[];
+  // Universal 1+2+4 (SPY Secular Layer) + Display-Only Context (optional for back-compat)
+  secular_score_pct?: number;
+  secular_bull?: boolean;
+  mitigation_mode?: "MITIGATION_1" | "MITIGATION_2" | string;
+  spy_ma50m?: number;
+  spy_ma200w?: number;
+  spy_ma200w_rising?: boolean;
+  global_breadth_pct?: number;
+  global_breadth_count?: number;
+  global_breadth_3d_ago_count?: number;
+  global_breadth_etfs?: UmblGlobalEtfItem[];
+  xlk_rsp_ratio?: number;
+  xlk_rsp_sma50?: number;
+  xlk_rsp_above_sma50?: boolean;
 }
 
 export interface UmblSymbolState {
@@ -32,6 +52,7 @@ export interface UmblSymbolState {
   ret1d_pct?: number;
   ema10: number;
   ema20: number;
+  sma50?: number;
   u_zeroma_v2_ema3: number;
   m_ema5: number;
   m_raw: number;
@@ -59,6 +80,20 @@ export interface UmblSymbolState {
   green_arrow_tier: number;
   green_active: boolean;
   green_invalidated: boolean;
+  // Universal 1+2+4 fields (optional for back-compat)
+  secular_bull?: boolean;
+  hurdle_wk_ma_ok?: boolean;
+  hurdle_fib618_ok?: boolean;
+  hurdle_fib_retrace_pct?: number;
+  hurdle_cleared?: boolean;
+  hurdle_capped?: boolean;
+  prob_dd5_63d_pct?: number;
+  prob_dd10_63d_pct?: number;
+  prob_dd20_63d_pct?: number;
+  hist_avg_ret63d_pct?: number;
+  hist_state_n?: number;
+  target_alloc_pct?: number;
+  allocation_label?: string;
   regime: string;
   posture: string;
 }
@@ -141,8 +176,12 @@ export async function getUmblDashboard(): Promise<UmblDashboardState | null> {
     });
     if (res.ok) {
       const remote = (await res.json()) as UmblDashboardState;
-      // Prefer local if remote lacks the enriched macro block during dev/pre-push builds
-      if (!remote.macro && local?.macro) {
+      // Prefer local if remote lacks the enriched macro/secular block during dev/pre-push builds
+      if (
+        (typeof remote.macro?.secular_score_pct !== "number" &&
+          typeof local?.macro?.secular_score_pct === "number") ||
+        (!remote.macro && local?.macro)
+      ) {
         return local;
       }
       return remote;

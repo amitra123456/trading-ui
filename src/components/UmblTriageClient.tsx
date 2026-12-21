@@ -93,6 +93,34 @@ const GLOSSARY = [
     desc: "4-part filter: crash speed slowing (dM ≤ 0), L < 60, credit 3D ≥ -0.2%, and candle upper wick ≤ 0.35.",
     color: "text-desk-accent",
   },
+  {
+    code: "SEC",
+    name: "Secular Layer (Mitigation 1 / 2)",
+    threshold: "SPY 50M & 200W MA (≥ 60% = BULL)",
+    desc: "Anchored universally to SPY. When Secular Bull is intact, Mitigation 1 trims exposure instead of panic-selling to 0% cash; if broken, Mitigation 2 allows full defense.",
+    color: "text-emerald-400",
+  },
+  {
+    code: "HRD",
+    name: "Re-Entry Hurdles",
+    threshold: "Close > 50D & EMA20 OR 61.8% Retrace",
+    desc: "Patience rule inspired by Ciovacco: caps step-ups at 50% until price reclaims its 10W/50D moving average + EMA20 or recovers 61.8% of the recent drop.",
+    color: "text-sky-400",
+  },
+  {
+    code: "PROB",
+    name: "63D Empirical Odds",
+    threshold: "Causal expanding base-rate table",
+    desc: "Real historical frequency of a -5%, -10%, or -20% drop over the next 3 months given the current (Secular × Regime) state, lagged 63 days with zero lookahead.",
+    color: "text-amber-400",
+  },
+  {
+    code: "GLB",
+    name: "Global Breadth (Display-Only)",
+    threshold: "10 major global ETFs > 50D SMA",
+    desc: "Shows whether global equities are broadly washed out or healthy. Informational context only — excluded from trading rules after backtests showed zero extra alpha.",
+    color: "text-desk-secondary",
+  },
 ];
 
 function classifyBucket(regime: string): ActionBucket {
@@ -384,6 +412,17 @@ export function UmblTriageClient({
                 <span className="rounded-full border border-desk-border bg-desk-bg px-2.5 py-0.5 font-mono text-xs text-desk-secondary">
                   As of {data.as_of_date}
                 </span>
+                {typeof macro?.secular_score_pct === "number" && (
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${
+                      macro.secular_bull
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                    }`}
+                  >
+                    Secular: {macro.secular_score_pct.toFixed(0)}% {macro.secular_bull ? "BULL · Mit 1" : "BEAR · Mit 2"}
+                  </span>
+                )}
               </div>
               <p className={`text-sm font-semibold mt-0.5 ${weather.tone}`}>{weather.headline}</p>
               <p className="text-xs text-desk-secondary mt-0.5">{weather.detail}</p>
@@ -463,6 +502,42 @@ export function UmblTriageClient({
                 </strong>
               </span>
             )}
+            {typeof macro?.global_breadth_count === "number" && (
+              <span
+                title="Display-only global breadth across 10 major ETFs above their 50D SMA"
+                className="font-mono text-desk-secondary"
+              >
+                Global{" "}
+                <strong
+                  className={
+                    macro.global_breadth_count <= 2
+                      ? "text-amber-300"
+                      : macro.global_breadth_count >= 6
+                      ? "text-emerald-300"
+                      : "text-desk-text"
+                  }
+                >
+                  {macro.global_breadth_count}/10
+                </strong>
+                {typeof macro.global_breadth_3d_ago_count === "number" && (
+                  <span className="text-desk-tertiary"> (3d: {macro.global_breadth_3d_ago_count})</span>
+                )}
+              </span>
+            )}
+            {typeof macro?.xlk_rsp_ratio === "number" && (
+              <span
+                title="Display-only Tech vs Equal-Weight S&P 500 leadership ratio vs 50D SMA"
+                className="font-mono text-desk-secondary"
+              >
+                XLK/RSP{" "}
+                <strong className={macro.xlk_rsp_above_sma50 ? "text-emerald-300" : "text-amber-300"}>
+                  {macro.xlk_rsp_ratio.toFixed(3)}
+                </strong>{" "}
+                <span className="text-desk-tertiary">
+                  ({macro.xlk_rsp_above_sma50 ? ">50D" : "<50D"})
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -488,13 +563,13 @@ export function UmblTriageClient({
           </div>
         </div>
 
-        {/* Expandable RS (5 Pillars) & Macro L (4 Alarms) Detail */}
+        {/* Expandable RS (5 Pillars), Macro L (4 Alarms) & Secular / Global Breadth Detail */}
         {macro && showMacroDetails && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 rounded-lg border border-desk-border bg-desk-bg p-3 text-xs">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 rounded-lg border border-desk-border bg-desk-bg p-3 text-xs">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-desk-text">Red Swan (RS) — 5 Fragility Pillars</span>
-                <span className="text-desk-tertiary">Fires at z ≥ +0.50</span>
+                <span className="text-desk-tertiary">z ≥ +0.50</span>
               </div>
               <div className="space-y-1.5">
                 {macro.rs_pillar_details.map((p) => (
@@ -520,8 +595,8 @@ export function UmblTriageClient({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-desk-text">Model L — 4 Shared Macro Liquidation Alarms</span>
-                <span className="text-desk-tertiary">20 pts each (+ P5 ticker volume)</span>
+                <span className="font-semibold text-desk-text">Model L — 4 Macro Alarms</span>
+                <span className="text-desk-tertiary">20 pts each</span>
               </div>
               <div className="space-y-1.5">
                 {macro.macro_l_details.map((item) => (
@@ -542,6 +617,52 @@ export function UmblTriageClient({
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-desk-text">Secular &amp; Global Breadth</span>
+                <span className="text-desk-tertiary">Display-only GLB</span>
+              </div>
+              {typeof macro.spy_ma50m === "number" && typeof macro.spy_ma200w === "number" && (
+                <div className="rounded border border-desk-border bg-desk-card p-2 space-y-1 font-mono text-[11px]">
+                  <div className="flex justify-between">
+                    <span className="text-desk-tertiary">SPY 50-Mo MA</span>
+                    <span className="text-desk-text">${macro.spy_ma50m.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-desk-tertiary">SPY 200-Wk MA</span>
+                    <span className={macro.spy_ma200w_rising ? "text-emerald-300" : "text-rose-300"}>
+                      ${macro.spy_ma200w.toFixed(2)} ({macro.spy_ma200w_rising ? "Rising" : "Falling"})
+                    </span>
+                  </div>
+                  {typeof macro.xlk_rsp_ratio === "number" && typeof macro.xlk_rsp_sma50 === "number" && (
+                    <div className="flex justify-between border-t border-desk-border pt-1">
+                      <span className="text-desk-tertiary">XLK/RSP vs 50D</span>
+                      <span className={macro.xlk_rsp_above_sma50 ? "text-emerald-300" : "text-amber-300"}>
+                        {macro.xlk_rsp_ratio.toFixed(4)} / {macro.xlk_rsp_sma50.toFixed(4)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+              {macro.global_breadth_etfs && macro.global_breadth_etfs.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {macro.global_breadth_etfs.map((etf) => (
+                    <span
+                      key={etf.ticker}
+                      title={`${etf.region}: ${etf.above_sma50 ? "Above" : "Below"} 50D SMA`}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                        etf.above_sma50
+                          ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                          : "border-desk-border bg-desk-card text-desk-tertiary"
+                      }`}
+                    >
+                      {etf.ticker} {etf.above_sma50 ? "↑" : "↓"}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -649,6 +770,30 @@ export function UmblTriageClient({
                             <span className="rounded border border-desk-border bg-desk-card px-1.5 py-0.5 text-desk-tertiary">
                               {shortDriver(s.driver_badge)}
                             </span>
+                            {typeof s.target_alloc_pct === "number" && (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-mono font-bold ${
+                                  s.target_alloc_pct >= 75
+                                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                                    : s.target_alloc_pct >= 45
+                                    ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                                    : "border-rose-500/35 bg-rose-500/10 text-rose-300"
+                                }`}
+                              >
+                                Target {s.target_alloc_pct}%
+                              </span>
+                            )}
+                            {typeof s.hurdle_cleared === "boolean" && (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-mono font-semibold ${
+                                  s.hurdle_cleared
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                                }`}
+                              >
+                                {s.hurdle_cleared ? "HRD ✓" : "HRD WAIT"}
+                              </span>
+                            )}
                           </div>
                         </button>
                       );
@@ -690,16 +835,46 @@ export function UmblTriageClient({
             </span>
           </div>
 
-          {/* Plain-English What To Do Today */}
-          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-1">
+          {/* Plain-English What To Do Today + 1+2+4 Target Allocation */}
+          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-desk-tertiary">
               What To Do Today
             </div>
             <p className="text-xs sm:text-sm leading-relaxed text-desk-text">
               {buildPlainSummary(selected.sym, selected.data)}
             </p>
-            <div className={`text-xs font-semibold pt-1 ${selMeta.textClass}`}>
-              Posture: {selected.data.posture}
+            {typeof selected.data.target_alloc_pct === "number" && (
+              <div className="rounded border border-desk-border bg-desk-card p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-desk-text">1+2+4 Target Allocation</span>
+                  <span className="font-mono font-bold text-desk-accent">
+                    {selected.data.target_alloc_pct}% Equity
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-desk-border bg-desk-bg">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      selected.data.target_alloc_pct >= 75
+                        ? "bg-emerald-400"
+                        : selected.data.target_alloc_pct >= 45
+                        ? "bg-sky-400"
+                        : "bg-rose-400"
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, selected.data.target_alloc_pct))}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-desk-tertiary">
+                  <span>{selected.data.allocation_label}</span>
+                  <span>
+                    {selected.data.secular_bull
+                      ? "Mitigation 1 (Secular Bull: trim, don't 0%)"
+                      : "Mitigation 2 (Secular Bear: full defense)"}
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className={`text-xs font-semibold ${selMeta.textClass}`}>
+              Base Posture: {selected.data.posture}
             </div>
           </div>
 
@@ -812,6 +987,85 @@ export function UmblTriageClient({
               <p className="text-desk-secondary mt-1">{structurePlain(selected.data)}</p>
             </div>
           </div>
+
+          {/* #2 HRD: Re-Entry Hurdles Checklist */}
+          {typeof selected.data.hurdle_cleared === "boolean" && (
+            <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-desk-text">Re-Entry Hurdles (#2 HRD)</span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                    selected.data.hurdle_cleared
+                      ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-300"
+                  }`}
+                >
+                  {selected.data.hurdle_cleared ? "CLEARED" : selected.data.hurdle_capped ? "CAPPED @ 50%" : "PENDING"}
+                </span>
+              </div>
+              <div className="space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2 rounded border border-desk-border bg-desk-card px-2.5 py-1.5">
+                  <span className="text-desk-secondary">
+                    10W/50D Reclaim (&gt; ${selected.data.sma50?.toFixed(2) ?? "—"} &amp; EMA20 ${selected.data.ema20.toFixed(2)})
+                  </span>
+                  <span className={`shrink-0 font-mono font-bold ${selected.data.hurdle_wk_ma_ok ? "text-emerald-300" : "text-desk-tertiary"}`}>
+                    {selected.data.hurdle_wk_ma_ok ? "YES" : "NO"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded border border-desk-border bg-desk-card px-2.5 py-1.5">
+                  <span className="text-desk-secondary">
+                    61.8% Drop Retracement ({selected.data.hurdle_fib_retrace_pct?.toFixed(1) ?? "—"}%)
+                  </span>
+                  <span className={`shrink-0 font-mono font-bold ${selected.data.hurdle_fib618_ok ? "text-emerald-300" : "text-desk-tertiary"}`}>
+                    {selected.data.hurdle_fib618_ok ? "YES" : "NO"}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-desk-tertiary">
+                Either hurdle unlocks step-ups above 50% equity.
+              </p>
+            </div>
+          )}
+
+          {/* #4 PROB: Causal 63-Day Historical Odds */}
+          {typeof selected.data.prob_dd10_63d_pct === "number" && (
+            <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-desk-text">63D Historical Odds (#4 PROB)</span>
+                <span className="font-mono text-[11px] text-desk-tertiary">
+                  N={selected.data.hist_state_n ?? 0} days
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-desk-tertiary">-5% Dip</span>
+                  <span className="font-bold text-desk-text">{selected.data.prob_dd5_63d_pct?.toFixed(1)}%</span>
+                </div>
+                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-desk-tertiary">-10% Drop</span>
+                  <span className={`font-bold ${(selected.data.prob_dd10_63d_pct ?? 0) >= 35 ? "text-rose-300" : (selected.data.prob_dd10_63d_pct ?? 0) >= 22 ? "text-amber-300" : "text-emerald-300"}`}>
+                    {selected.data.prob_dd10_63d_pct?.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-desk-tertiary">-20% Crash</span>
+                  <span className={`font-bold ${(selected.data.prob_dd20_63d_pct ?? 0) >= 20 ? "text-rose-300" : "text-desk-secondary"}`}>
+                    {selected.data.prob_dd20_63d_pct?.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-desk-tertiary">Avg 3M Ret</span>
+                  <span className={`font-bold ${(selected.data.hist_avg_ret63d_pct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                    {(selected.data.hist_avg_ret63d_pct ?? 0) >= 0 ? "+" : ""}
+                    {selected.data.hist_avg_ret63d_pct?.toFixed(2)}%
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-desk-tertiary">
+                Strictly causal base rates for this Secular × Regime state (lagged 63 trading days).
+              </p>
+            </div>
+          )}
 
           {/* Dynamic Next Trigger */}
           <div className="rounded-lg border border-desk-border bg-desk-bg p-3 text-xs space-y-1">
