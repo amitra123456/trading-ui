@@ -5,7 +5,7 @@ import { getSnapshot } from "@/lib/server-data";
 
 export const metadata: Metadata = {
   title: "Trading-UI // Multi-Strategy Options Terminal",
-  description: "Unified options terminal for CSP-Scanner, CC-Scanner, and Adaptive Wheel strategies.",
+  description: "Unified options terminal for CSP-Scanner, CC-Scanner, Adaptive Wheel, IRA Plan, and UMBL-RS Action Triage Board.",
 };
 
 export default async function RootLayout({

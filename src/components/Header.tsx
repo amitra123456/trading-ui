@@ -50,6 +50,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
     { href: "/cc-scanner", label: "CC-Scanner" },
     { href: "/wheel", label: "Wheel" },
     { href: "/ira", label: "IRA Plan" },
+    { href: "/umbl-rs", label: "UMBL-RS" },
   ];
 
   return (
@@ -74,7 +75,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
                   href={link.href}
                   // /admin is password-protected (see middleware.ts); prefetching it only produces 401s
                   prefetch={link.href === "/admin" ? false : undefined}
-                  className={`relative flex items-center gap-1.5 rounded-control px-3.5 py-2 text-sm font-medium transition-colors ${
+                  className={`relative flex items-center gap-1.5 rounded-control px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                     isActive
                       ? "bg-desk-raised text-desk-text"
                       : "text-desk-secondary hover:bg-desk-card hover:text-desk-text"
