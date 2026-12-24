@@ -28,10 +28,14 @@ const RANGES: { value: RangeKey; label: string }[] = [
   { value: "3", label: "3Y" },
   { value: "1", label: "1Y" },
 ];
-const DCA_SCHEDULES: { every: number; label: string }[] = [
-  { every: 1, label: "Every month" },
-  { every: 2, label: "Every 2 months" },
-  { every: 3, label: "Every 3 months" },
+type ScheduleKey = "w1" | "w2" | "m1" | "m2" | "m3";
+/** `step` is the gap between deposits in months; weekly schedules fall between the feed's month-ends. */
+const DCA_SCHEDULES: { key: ScheduleKey; label: string; step: number; phrase: string; estimated: boolean }[] = [
+  { key: "w1", label: "Every week", step: 12 / 52, phrase: "a week", estimated: true },
+  { key: "w2", label: "Every 2 weeks", step: 24 / 52, phrase: "every 2 weeks", estimated: true },
+  { key: "m1", label: "Every month", step: 1, phrase: "a month", estimated: false },
+  { key: "m2", label: "Every 2 months", step: 2, phrase: "every 2 months", estimated: false },
+  { key: "m3", label: "Every 3 months", step: 3, phrase: "every 3 months", estimated: false },
 ];
 
 // One color per series everywhere on the page; green, yellow and red are kept for the traffic light.
@@ -166,7 +170,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const [recurring, setRecurring] = useState<"none" | "add">("none");
   const [dcaAmount, setDcaAmount] = useState<number>(500);
   const [dcaInput, setDcaInput] = useState<string>("500");
-  const [dcaEvery, setDcaEvery] = useState<number>(1);
+  const [dcaEvery, setDcaEvery] = useState<ScheduleKey>("m1");
   const [showZeroAllocs, setShowZeroAllocs] = useState(false);
   // Clock-dependent text is filled in after mount so server and browser never disagree.
   const [clock, setClock] = useState<{ daysOld: number; nextCheck: string } | null>(null);
@@ -213,10 +217,11 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
     };
   }, [curve, yearly]);
 
+  const schedule = DCA_SCHEDULES.find((s) => s.key === dcaEvery) || DCA_SCHEDULES[2];
   const adding = recurring === "add" && dcaAmount > 0;
   const sim = useMemo(
-    () => investSim(curve, initial, adding ? dcaAmount : 0, dcaEvery),
-    [curve, initial, adding, dcaAmount, dcaEvery],
+    () => investSim(curve, initial, adding ? dcaAmount : 0, schedule.step),
+    [curve, initial, adding, dcaAmount, schedule.step],
   );
 
   const allocations = strategy.live.allocations;
@@ -238,7 +243,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const planDrop = feedMetrics ? Math.abs(feedMetrics.max_dd_pct) : Math.abs(sim?.plan.dropPct ?? 0);
   const spyDrop = feedSpy ? Math.abs(feedSpy.max_dd_pct) : Math.abs(sim?.spy.dropPct ?? 0);
   const yearsAhead = yearly.filter((y) => y.alpha > 0).length;
-  const everyWord = dcaEvery === 1 ? "a month" : `every ${dcaEvery} months`;
+  const everyWord = schedule.phrase;
   // Headline promise: always the full history from 2000, at the hold-list balance.
   const heroM = strategy.metrics_2000;
   const heroSpy = data.benchmarks.spy_2000;
@@ -821,10 +826,12 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                     label="How often"
                     value={dcaEvery}
                     onChange={setDcaEvery}
-                    options={DCA_SCHEDULES.map((s) => ({ value: s.every, label: s.label }))}
+                    options={DCA_SCHEDULES.map((s) => ({ value: s.key, label: s.label }))}
                   />
-                  <p className="text-xs text-desk-secondary">
-                    Deposits go in at month-end prices, so a two-week schedule is not offered.
+                  <p className="text-xs leading-relaxed text-desk-secondary">
+                    {schedule.estimated
+                      ? "Weekly and 2-week results are estimates: the data is month-end, so prices between month-ends are filled in on a smooth path."
+                      : "Deposits go in at month-end prices."}
                   </p>
                 </div>
               )}

@@ -182,16 +182,26 @@ export interface SimResult {
 
 /**
  * One-time investment at the first month of the curve plus an optional fixed deposit every
- * `everyMonths` months after it, bought at month-end values. The S&P 500 gets the same cash flows.
+ * `stepMonths` months after it (12/52 for weekly, 24/52 for every two weeks). The S&P 500 gets the
+ * same cash flows. The curve is month-end only, so a deposit that falls between two month-ends is
+ * priced on a smooth (geometric) path between them; whole-month schedules buy at month-end values.
  */
-export function investSim(curve: IraCurvePoint[], initial: number, amount: number, everyMonths: number): SimResult | null {
+export function investSim(curve: IraCurvePoint[], initial: number, amount: number, stepMonths: number): SimResult | null {
   const last = curve.length - 1;
   if (last < 1) return null;
-  const adding = amount > 0 && everyMonths > 0;
-  const depositIdx: number[] = [];
+  const times: number[] = [];
+  if (amount > 0 && stepMonths > 0) {
+    for (let j = 1; j * stepMonths < last - 1e-9; j++) times.push(j * stepMonths);
+  }
   const side = (key: "strategy_mult" | "spy_mult") => {
+    const priceAt = (time: number) => {
+      const i = Math.min(Math.floor(time + 1e-9), last - 1);
+      const f = Math.min(1, Math.max(0, time - i));
+      return curve[i][key] * Math.pow(curve[i + 1][key] / curve[i][key], f);
+    };
     let units = initial / curve[0][key];
     let invested = initial;
+    let next = 0;
     let low = Infinity;
     let lowAt = "";
     let peak = -Infinity;
@@ -199,10 +209,10 @@ export function investSim(curve: IraCurvePoint[], initial: number, amount: numbe
     const values: number[] = [];
     const puts: number[] = [];
     curve.forEach((pt, i) => {
-      if (adding && i > 0 && i < last && i % everyMonths === 0) {
-        units += amount / pt[key];
+      while (next < times.length && times[next] <= i + 1e-9) {
+        units += amount / priceAt(times[next]);
         invested += amount;
-        if (key === "strategy_mult") depositIdx.push(i);
+        next++;
       }
       const v = units * pt[key];
       values.push(v);
@@ -225,7 +235,7 @@ export function investSim(curve: IraCurvePoint[], initial: number, amount: numbe
     for (let k = 0; k < 70; k++) {
       const mid = (lo + hi) / 2;
       let v = initial * Math.pow(1 + mid, last);
-      for (const i of depositIdx) v += amount * Math.pow(1 + mid, last - i);
+      for (const time of times) v += amount * Math.pow(1 + mid, last - time);
       if (v < final) lo = mid;
       else hi = mid;
     }
@@ -234,7 +244,7 @@ export function investSim(curve: IraCurvePoint[], initial: number, amount: numbe
   const planEnd = a.values[last];
   const spyEnd = b.values[last];
   return {
-    deposits: depositIdx.length,
+    deposits: times.length,
     invested: a.invested,
     plan: { end: planEnd, returnPct: yearlyReturn(planEnd), dropPct: a.drop, lowPct: a.low, lowAt: a.lowAt },
     spy: { end: spyEnd, returnPct: yearlyReturn(spyEnd), dropPct: b.drop, lowPct: b.low, lowAt: b.lowAt },
