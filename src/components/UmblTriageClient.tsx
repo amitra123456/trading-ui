@@ -886,7 +886,7 @@ export function UmblTriageClient({
           aria-label={`${selected.sym} detail`}
           className={`${
             sheetOpen ? "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-y-auto rounded-t-2xl" : "hidden"
-          } min-w-0 border border-desk-border bg-desk-card p-4 sm:p-5 xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-20 xl:z-auto xl:col-span-5 xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto xl:rounded-card`}
+          } min-w-0 border border-desk-border bg-desk-card p-4 sm:p-5 xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-20 xl:z-auto xl:col-span-5 xl:block xl:max-h-none xl:overflow-visible xl:rounded-card`}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
