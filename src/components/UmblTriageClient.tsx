@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
@@ -11,7 +10,6 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
-  Lock,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -21,6 +19,20 @@ import type {
   UmblDashboardState,
   UmblSymbolState,
 } from "@/lib/umbl-data";
+
+type ActionBucket = "buy" | "hold" | "wait";
+type Tier = "full" | "half" | "def";
+type FilterMode = "all" | "stocks" | "indexes";
+
+interface SymbolEntry {
+  sym: string;
+  name: string;
+  isIndex: boolean;
+  data: UmblSymbolState;
+  signal: ActionBucket;
+  target: number;
+  tier: Tier;
+}
 
 const TICKER_NAMES: Record<string, string> = {
   SPY: "S&P 500 ETF",
@@ -38,17 +50,6 @@ const TICKER_NAMES: Record<string, string> = {
 };
 
 const INDEX_SYMBOLS = new Set(["SPY", "QQQ", "IWM", "DIA"]);
-
-type ActionBucket = "buy" | "hold" | "wait";
-type FilterMode = "all" | "stocks" | "indexes";
-
-interface SymbolEntry {
-  sym: string;
-  name: string;
-  isIndex: boolean;
-  data: UmblSymbolState;
-  bucket: ActionBucket;
-}
 
 const GLOSSARY = [
   {
@@ -130,40 +131,6 @@ function classifyBucket(regime: string): ActionBucket {
   return "wait";
 }
 
-function getBucketMeta(bucket: ActionBucket) {
-  if (bucket === "buy") {
-    return {
-      title: "Buy / Re-Enter Now",
-      desc: "Green Reversal or Cyan Bull confirmed",
-      dotClass: "bg-emerald-400",
-      badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/35",
-      topBorderClass: "border-t-emerald-400",
-      textClass: "text-emerald-300",
-      shortLabel: "Buy / Bull",
-    };
-  }
-  if (bucket === "hold") {
-    return {
-      title: "Hold Core / Half-Size",
-      desc: "Neutral buffer (42–52% U or 45–70% M)",
-      dotClass: "bg-amber-400",
-      badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/35",
-      topBorderClass: "border-t-amber-400",
-      textClass: "text-amber-300",
-      shortLabel: "Hold 50%",
-    };
-  }
-  return {
-    title: "Defensive / Wait in Cash",
-    desc: "U < 42%, M ≥ 70%, or L ≥ 80",
-    dotClass: "bg-rose-400",
-    badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/35",
-    topBorderClass: "border-t-rose-400",
-    textClass: "text-rose-300",
-    shortLabel: "Wait / Cash",
-  };
-}
-
 function getMacroWeather(vix: number, rsPillars: number, macroLPillars: number) {
   if (macroLPillars >= 3 || vix >= 30 || rsPillars >= 4) {
     return {
@@ -190,26 +157,6 @@ function getMacroWeather(vix: number, rsPillars: number, macroLPillars: number) 
     iconBg: "bg-emerald-500/15 border-emerald-500/30 text-emerald-300",
     Icon: ShieldCheck,
   };
-}
-
-function shortDriver(badge: string): string {
-  if (badge === "INDEX") return "INDEX";
-  if (badge.startsWith("MACRO")) return "MARKET";
-  return "STOCK-ONLY";
-}
-
-function shortStructure(badge: string): string {
-  if (badge.startsWith("BASE")) return "BASE";
-  if (badge.startsWith("HOLD")) return "HOLD";
-  if (badge.startsWith("BOUNCE")) return "BOUNCE";
-  return "FLUSH";
-}
-
-function structureBadgeClass(badge: string): string {
-  if (badge.startsWith("BASE")) return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
-  if (badge.startsWith("HOLD")) return "bg-sky-500/15 text-sky-300 border-sky-500/30";
-  if (badge.startsWith("BOUNCE")) return "bg-amber-500/15 text-amber-300 border-amber-500/30";
-  return "bg-rose-500/15 text-rose-300 border-rose-500/30";
 }
 
 function driverPlain(s: UmblSymbolState): string {
@@ -281,36 +228,210 @@ function buildNextTrigger(s: UmblSymbolState): string {
   return `Needs U to rise +${toNeutral} pts to exit Defensive (≥ 42%), ${toRev}`;
 }
 
-function GaugeBar({
+/* ---------- One vocabulary, used on rows, inspector and glossary ---------- */
+
+const TIER_META: Record<
+  Tier,
+  { label: string; range: string; text: string; bar: string; edge: string; pill: string }
+> = {
+  full: {
+    label: "Full size",
+    range: "75–100% equity",
+    text: "text-emerald-300",
+    bar: "bg-emerald-400",
+    edge: "border-l-emerald-400",
+    pill: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
+  },
+  half: {
+    label: "Half size",
+    range: "45–74% equity",
+    text: "text-amber-300",
+    bar: "bg-amber-400",
+    edge: "border-l-amber-400",
+    pill: "border-amber-500/35 bg-amber-500/15 text-amber-300",
+  },
+  def: {
+    label: "Defensive",
+    range: "under 45% equity",
+    text: "text-rose-300",
+    bar: "bg-rose-400",
+    edge: "border-l-rose-400",
+    pill: "border-rose-500/35 bg-rose-500/15 text-rose-300",
+  },
+};
+
+const SIGNAL_LABEL: Record<ActionBucket, string> = {
+  buy: "Buy signal",
+  hold: "Neutral signal",
+  wait: "Defensive signal",
+};
+
+function signalName(regime: string): string {
+  const r = regime.toUpperCase();
+  if (r.includes("GREEN REVERSAL")) return "Green reversal";
+  if (r.includes("CYAN BULL")) return "Cyan bull";
+  if (r.includes("NEUTRAL") || r.includes("BUFFER")) return "Neutral buffer";
+  if (r.includes("RED CASCADE")) return "Red cascade";
+  return "Defensive";
+}
+
+function tierOf(target: number): Tier {
+  if (target >= 75) return "full";
+  if (target >= 45) return "half";
+  return "def";
+}
+
+/** Target used for sizing: the 1+2+4 allocation when present, else the regime's base size. */
+function targetOf(s: UmblSymbolState, signal: ActionBucket): number {
+  if (typeof s.target_alloc_pct === "number") return s.target_alloc_pct;
+  return signal === "buy" ? 100 : signal === "hold" ? 50 : 0;
+}
+
+function driverLabel(badge: string): string {
+  if (badge === "INDEX") return "Index";
+  if (badge.startsWith("MACRO")) return "Market-driven";
+  return "Stock-specific";
+}
+
+function structureLabel(badge: string): string {
+  if (badge.startsWith("BASE")) return "Base";
+  if (badge.startsWith("HOLD")) return "Hold";
+  if (badge.startsWith("BOUNCE")) return "Bounce";
+  return "Flush";
+}
+
+/** The one line that explains why the size is what it is. */
+function sizingReason(e: SymbolEntry): string {
+  const s = e.data;
+  const sig = signalName(s.regime);
+  if (s.hurdle_capped) {
+    if (e.signal === "wait" && s.secular_bull) {
+      return `${sig} · trimmed, not zero, while the secular bull holds`;
+    }
+    return `${sig} · capped until a re-entry hurdle clears`;
+  }
+  if (s.hurdle_cleared) return `${sig} · re-entry hurdles cleared`;
+  return sig;
+}
+
+function signalDiffers(e: SymbolEntry): boolean {
+  const implied: Tier = e.signal === "buy" ? "full" : e.signal === "hold" ? "half" : "def";
+  return implied !== e.tier;
+}
+
+function fmtPct(v: number, digits = 1): string {
+  return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
+}
+
+/** Weekdays elapsed since the as-of date (ET). Holidays are not modelled. */
+function tradingDaysOld(asOf: string, now: Date): number {
+  const start = new Date(`${asOf}T12:00:00Z`);
+  if (Number.isNaN(start.getTime())) return 0;
+  const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+  const end = new Date(Date.UTC(et.getFullYear(), et.getMonth(), et.getDate(), 12));
+  const closed = et.getHours() >= 17;
+  let n = 0;
+  const d = new Date(start);
+  d.setUTCDate(d.getUTCDate() + 1);
+  while (d <= end) {
+    const dow = d.getUTCDay();
+    const isToday = d.getTime() === end.getTime();
+    if (dow !== 0 && dow !== 6 && (!isToday || closed)) n += 1;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return n;
+}
+
+/* ---------- Small building blocks ---------- */
+
+function Gauge({
   label,
   value,
-  subText,
-  barColorClass,
+  valueText,
+  marks,
+  tone,
+  polarity,
   hint,
 }: {
   label: string;
   value: number;
-  subText: string;
-  barColorClass: string;
+  valueText: string;
+  marks: { at: number; label: string }[];
+  tone: string;
+  polarity: "Higher is better" | "Higher is worse";
   hint: string;
 }) {
   const pct = Math.max(0, Math.min(100, value));
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-medium text-desk-text">{label}</span>
-        <span className="font-mono tabular-nums text-desk-secondary">{subText}</span>
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[13px] font-medium text-desk-text">{label}</span>
+        <span className="font-mono text-[13px] font-semibold tabular-nums text-desk-text">{valueText}</span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full border border-desk-border bg-desk-bg">
-        <div
-          className={`h-full rounded-full transition-all duration-300 ${barColorClass}`}
-          style={{ width: `${pct}%` }}
-        />
+      <div className="relative mt-1.5 h-2.5 w-full rounded-full bg-desk-bg ring-1 ring-desk-border">
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(pct, 1.5)}%` }} />
+        {marks.map((m) => (
+          <span
+            key={m.at}
+            title={m.label}
+            className="absolute -top-1 h-[18px] w-px bg-desk-text/70"
+            style={{ left: `${m.at}%` }}
+          />
+        ))}
       </div>
-      <div className="text-[11px] text-desk-tertiary">{hint}</div>
+      <div className="relative mt-1 h-4 text-[11px] text-desk-tertiary">
+        {marks.map((m) => (
+          <span key={m.at} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${m.at}%` }}>
+            {m.label}
+          </span>
+        ))}
+      </div>
+      <div className="flex justify-between gap-2 text-xs text-desk-tertiary">
+        <span>{hint}</span>
+        <span className="shrink-0">{polarity}</span>
+      </div>
     </div>
   );
 }
+
+function Section({
+  title,
+  summary,
+  summaryClass = "text-desk-secondary",
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  summary: string;
+  summaryClass?: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <details open={defaultOpen} className="group border-t border-desk-border">
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 py-2 [&::-webkit-details-marker]:hidden">
+        <span className="text-[13px] font-semibold text-desk-text">{title}</span>
+        <span className="flex items-center gap-2">
+          <span className={`font-mono text-xs ${summaryClass}`}>{summary}</span>
+          <ChevronDown className="h-4 w-4 text-desk-tertiary transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <div className="pb-3">{children}</div>
+    </details>
+  );
+}
+
+function Stat({ label, value, note, tone = "text-desk-text" }: { label: string; value: string; note?: string; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="truncate text-xs text-desk-tertiary">{label}</div>
+      <div className={`font-mono text-base font-semibold tabular-nums ${tone}`}>{value}</div>
+      {note && <div className="truncate text-xs text-desk-tertiary">{note}</div>}
+    </div>
+  );
+}
+
+/* ---------- Page ---------- */
 
 export function UmblTriageClient({
   data,
@@ -320,32 +441,63 @@ export function UmblTriageClient({
   crossModels: CrossModelSummary;
 }) {
   const entries = useMemo<SymbolEntry[]>(() => {
-    return Object.entries(data.symbols).map(([sym, s]) => ({
-      sym,
-      name: TICKER_NAMES[sym] || sym,
-      isIndex: INDEX_SYMBOLS.has(sym.toUpperCase()),
-      data: s,
-      bucket: classifyBucket(s.regime),
-    }));
+    const list = Object.entries(data.symbols).map(([sym, s]) => {
+      const signal = classifyBucket(s.regime);
+      const target = targetOf(s, signal);
+      return {
+        sym,
+        name: TICKER_NAMES[sym] || sym,
+        isIndex: INDEX_SYMBOLS.has(sym.toUpperCase()),
+        data: s,
+        signal,
+        target,
+        tier: tierOf(target),
+      };
+    });
+    const rank: Record<ActionBucket, number> = { buy: 0, hold: 1, wait: 2 };
+    return list.sort(
+      (a, b) =>
+        b.target - a.target ||
+        Number(Boolean(b.data.hurdle_cleared)) - Number(Boolean(a.data.hurdle_cleared)) ||
+        rank[a.signal] - rank[b.signal] ||
+        a.sym.localeCompare(b.sym),
+    );
   }, [data.symbols]);
 
   const [filter, setFilter] = useState<FilterMode>("all");
-  const [selectedSym, setSelectedSym] = useState<string>(() => {
-    const firstBuy = entries.find((e) => e.bucket === "buy");
-    if (firstBuy) return firstBuy.sym;
-    const goog = entries.find((e) => e.sym === "GOOG");
-    return goog ? goog.sym : entries[0]?.sym || "SPY";
-  });
+  const [selectedSym, setSelectedSym] = useState<string>(() => entries[0]?.sym || "SPY");
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [showMacroDetails, setShowMacroDetails] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [daysOld, setDaysOld] = useState<number | null>(null);
+  const glossaryCloseRef = useRef<HTMLButtonElement>(null);
+  const glossaryOpenerRef = useRef<HTMLButtonElement>(null);
+  const glossaryWasOpen = useRef(false);
+
+  useEffect(() => {
+    setDaysOld(tradingDaysOld(data.as_of_date, new Date()));
+  }, [data.as_of_date]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setGlossaryOpen(false);
+      if (e.key === "Escape") {
+        setGlossaryOpen(false);
+        setSheetOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (glossaryOpen) {
+      glossaryWasOpen.current = true;
+      glossaryCloseRef.current?.focus();
+    } else if (glossaryWasOpen.current) {
+      glossaryWasOpen.current = false;
+      glossaryOpenerRef.current?.focus();
+    }
+  }, [glossaryOpen]);
 
   const filteredEntries = useMemo(() => {
     if (filter === "stocks") return entries.filter((e) => !e.isIndex);
@@ -353,22 +505,11 @@ export function UmblTriageClient({
     return entries;
   }, [entries, filter]);
 
-  const selected = useMemo(() => {
-    return (
-      filteredEntries.find((e) => e.sym === selectedSym) ||
-      entries.find((e) => e.sym === selectedSym) ||
-      filteredEntries[0] ||
-      entries[0]
-    );
-  }, [filteredEntries, entries, selectedSym]);
-
-  const buckets = useMemo(() => {
-    const map: Record<ActionBucket, SymbolEntry[]> = { buy: [], hold: [], wait: [] };
-    for (const e of filteredEntries) {
-      map[e.bucket].push(e);
-    }
-    return map;
-  }, [filteredEntries]);
+  const selected =
+    filteredEntries.find((e) => e.sym === selectedSym) ||
+    entries.find((e) => e.sym === selectedSym) ||
+    filteredEntries[0] ||
+    entries[0];
 
   const firstSym = entries[0]?.data;
   const macro = data.macro;
@@ -382,11 +523,6 @@ export function UmblTriageClient({
   const weather = getMacroWeather(vix, rsPillars, macroLPillars);
   const WeatherIcon = weather.Icon;
 
-  const selMeta = selected ? getBucketMeta(selected.bucket) : getBucketMeta("wait");
-  const wheelCheck = selected ? crossModels.wheelByTicker[selected.sym] : undefined;
-  const cspCheck = selected ? crossModels.cspByTicker[selected.sym] : undefined;
-  const cspHeldBack = selected ? crossModels.cspHeldBackByTicker[selected.sym] : undefined;
-
   if (!selected) {
     return (
       <div className="rounded-card border border-desk-border bg-desk-card p-8 text-center text-sm text-desk-secondary">
@@ -395,57 +531,77 @@ export function UmblTriageClient({
     );
   }
 
+  const s = selected.data;
+  const tier = TIER_META[selected.tier];
+  const wheelCheck = crossModels.wheelByTicker[selected.sym];
+  const cspCheck = crossModels.cspByTicker[selected.sym];
+  const cspHeldBack = crossModels.cspHeldBackByTicker[selected.sym];
+  const stale = daysOld !== null && daysOld >= 2;
+
+  const pick = (sym: string) => {
+    setSelectedSym(sym);
+    setSheetOpen(true);
+  };
+
   return (
-    <div className="space-y-5 min-w-0">
-      {/* Top Hero & Controls */}
-      <section className="rounded-card border border-desk-border bg-desk-card p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className={`shrink-0 flex h-11 w-11 items-center justify-center rounded-xl border ${weather.iconBg}`}>
+    <div className="min-w-0 space-y-4">
+      {/* Hero: what the market is doing, how old the data is */}
+      <section className="rounded-card border border-desk-border bg-desk-card p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${weather.iconBg}`}>
               <WeatherIcon className="h-6 w-6" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-desk-text">
-                  UMBL-RS Action Triage Board
-                </h1>
-                <span className="rounded-full border border-desk-border bg-desk-bg px-2.5 py-0.5 font-mono text-xs text-desk-secondary">
+              <h1 className="text-xl font-bold tracking-tight text-desk-text sm:text-2xl">UMBL-RS Sizing Board</h1>
+              <p className={`mt-0.5 text-sm font-semibold ${weather.tone}`}>{weather.headline}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${
+                    stale
+                      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                      : "border-desk-border bg-desk-bg text-desk-secondary"
+                  }`}
+                >
+                  {stale && <AlertTriangle className="h-3.5 w-3.5" />}
                   As of {data.as_of_date}
+                  {daysOld !== null && (
+                    <span className="font-semibold">
+                      · {daysOld === 0 ? "latest close" : `${daysOld} trading day${daysOld === 1 ? "" : "s"} old`}
+                    </span>
+                  )}
                 </span>
                 {typeof macro?.secular_score_pct === "number" && (
                   <span
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${
-                      macro.secular_bull
-                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                        : "border-rose-500/35 bg-rose-500/15 text-rose-300"
-                    }`}
+                    title="SPY versus its 50-month and 200-week moving averages. While the secular bull holds, defensive signals trim positions instead of going to cash."
+                    className="rounded-full border border-desk-border bg-desk-bg px-2.5 py-1 font-medium text-desk-secondary"
                   >
-                    Secular: {macro.secular_score_pct.toFixed(0)}% {macro.secular_bull ? "BULL · Mit 1" : "BEAR · Mit 2"}
+                    Secular trend:{" "}
+                    <span className={macro.secular_bull ? "text-emerald-300" : "text-rose-300"}>
+                      {macro.secular_bull ? "bull" : "bear"} ({macro.secular_score_pct.toFixed(0)}%)
+                    </span>
                   </span>
                 )}
               </div>
-              <p className={`text-sm font-semibold mt-0.5 ${weather.tone}`}>{weather.headline}</p>
-              <p className="text-xs text-desk-secondary mt-0.5">{weather.detail}</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex rounded-control border border-desk-border bg-desk-bg p-1">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div role="group" aria-label="Filter tickers" className="inline-flex rounded-control border border-desk-border bg-desk-bg p-1">
               {(
                 [
-                  { k: "all", label: `All (${entries.length})` },
-                  { k: "stocks", label: `Stocks (${entries.filter((e) => !e.isIndex).length})` },
-                  { k: "indexes", label: `Indexes (${entries.filter((e) => e.isIndex).length})` },
+                  { k: "all", label: `All ${entries.length}` },
+                  { k: "stocks", label: `Stocks ${entries.filter((e) => !e.isIndex).length}` },
+                  { k: "indexes", label: `Indexes ${entries.filter((e) => e.isIndex).length}` },
                 ] as { k: FilterMode; label: string }[]
               ).map((opt) => (
                 <button
                   key={opt.k}
                   type="button"
+                  aria-pressed={filter === opt.k}
                   onClick={() => setFilter(opt.k)}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    filter === opt.k
-                      ? "bg-desk-raised text-desk-text border border-desk-borderStrong"
-                      : "text-desk-secondary hover:text-desk-text border border-transparent"
+                  className={`min-h-[36px] whitespace-nowrap rounded-md px-3 text-[13px] font-semibold transition-colors ${
+                    filter === opt.k ? "bg-desk-raised text-desk-text" : "text-desk-secondary hover:text-desk-text"
                   }`}
                 >
                   {opt.label}
@@ -453,119 +609,82 @@ export function UmblTriageClient({
               ))}
             </div>
             <button
+              ref={glossaryOpenerRef}
               type="button"
               onClick={() => setGlossaryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-control border border-desk-border bg-desk-raised px-3 py-2 text-xs font-semibold text-desk-text hover:border-desk-accent transition-colors whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-control border border-desk-border bg-desk-raised px-3 text-[13px] font-semibold text-desk-text transition-colors hover:border-desk-accent"
             >
-              <HelpCircle className="h-3.5 w-3.5 text-desk-accent" />
-              What Do The Letters Mean?
+              <HelpCircle className="h-4 w-4 text-desk-accent" />
+              Glossary
             </button>
           </div>
         </div>
 
-        {/* Compact Macro Pulse Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-desk-border pt-3 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-desk-tertiary">
-              <Activity className="h-3.5 w-3.5 text-desk-accent" />
-              Macro Pulse
-            </span>
-            {macro && (
-              <>
-                <span className="font-mono text-desk-secondary">
-                  VIX <strong className="text-desk-text">{vix.toFixed(2)}</strong>
-                  <span className="text-desk-tertiary"> / 3M {vix3m.toFixed(2)}</span>{" "}
-                  <span className={vixRatio < 0.9 ? "text-emerald-300" : vixRatio >= 1.0 ? "text-rose-300" : "text-amber-300"}>
-                    ({vixRatio.toFixed(2)})
-                  </span>
-                </span>
-                <span className="font-mono text-desk-secondary">
-                  HYG/LQD 3D{" "}
-                  <strong className={cred3d >= 0 ? "text-emerald-300" : cred3d < -0.2 ? "text-rose-300" : "text-amber-300"}>
-                    {cred3d >= 0 ? "+" : ""}
-                    {cred3d.toFixed(2)}%
-                  </strong>
-                </span>
-              </>
-            )}
-            <span className="font-mono text-desk-secondary">
-              RS{" "}
-              <strong className={rsPillars >= 4 && rsEma5 >= 70 ? "text-rose-300" : "text-emerald-300"}>
-                {rsEma5.toFixed(1)} ({rsPillars}/5)
-              </strong>
-            </span>
-            {macro && (
-              <span className="font-mono text-desk-secondary">
-                Macro L{" "}
-                <strong className={macroLPillars >= 3 ? "text-rose-300" : macroLPillars >= 1 ? "text-amber-300" : "text-emerald-300"}>
-                  {macroLPillars}/4
-                </strong>
-              </span>
-            )}
-            {typeof macro?.global_breadth_count === "number" && (
-              <span
-                title="Display-only global breadth across 10 major ETFs above their 50D SMA"
-                className="font-mono text-desk-secondary"
-              >
-                Global{" "}
-                <strong
-                  className={
-                    macro.global_breadth_count <= 2
-                      ? "text-amber-300"
-                      : macro.global_breadth_count >= 6
-                      ? "text-emerald-300"
-                      : "text-desk-text"
-                  }
-                >
-                  {macro.global_breadth_count}/10
-                </strong>
-                {typeof macro.global_breadth_3d_ago_count === "number" && (
-                  <span className="text-desk-tertiary"> (3d: {macro.global_breadth_3d_ago_count})</span>
-                )}
-              </span>
-            )}
-            {typeof macro?.xlk_rsp_ratio === "number" && (
-              <span
-                title="Display-only Tech vs Equal-Weight S&P 500 leadership ratio vs 50D SMA"
-                className="font-mono text-desk-secondary"
-              >
-                XLK/RSP{" "}
-                <strong className={macro.xlk_rsp_above_sma50 ? "text-emerald-300" : "text-amber-300"}>
-                  {macro.xlk_rsp_ratio.toFixed(3)}
-                </strong>{" "}
-                <span className="text-desk-tertiary">
-                  ({macro.xlk_rsp_above_sma50 ? ">50D" : "<50D"})
-                </span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-300">
-              {buckets.buy.length} Buy / Bull
-            </span>
-            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-300">
-              {buckets.hold.length} Hold 50%
-            </span>
-            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 font-semibold text-rose-300">
-              {buckets.wait.length} Wait / Cash
-            </span>
-            {macro && (
-              <button
-                type="button"
-                onClick={() => setShowMacroDetails((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-control border border-desk-border bg-desk-bg px-2.5 py-1 text-xs font-medium text-desk-accent hover:border-desk-accent transition-colors"
-              >
-                {showMacroDetails ? "Hide Pillars" : "RS & L Pillars"}
-                {showMacroDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-            )}
-          </div>
+        {/* Macro pulse: labelled values instead of a run of abbreviations */}
+        <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-desk-border pt-4 sm:grid-cols-3 lg:grid-cols-6">
+          {macro && (
+            <Stat
+              label="Volatility (VIX)"
+              value={vix.toFixed(2)}
+              note={`3-month ${vix3m.toFixed(2)} · ratio ${vixRatio.toFixed(2)}`}
+              tone={vix >= 30 ? "text-rose-300" : vix >= 22 ? "text-amber-300" : "text-desk-text"}
+            />
+          )}
+          {macro && (
+            <Stat
+              label="Credit, 3 days"
+              value={fmtPct(cred3d, 2)}
+              note="HYG vs LQD"
+              tone={cred3d < -0.2 ? "text-rose-300" : cred3d < 0 ? "text-amber-300" : "text-desk-text"}
+            />
+          )}
+          <Stat
+            label="Red Swan pillars"
+            value={`${rsPillars} of 5`}
+            note={`score ${rsEma5.toFixed(1)} · alert at 70`}
+            tone={rsPillars >= 4 ? "text-rose-300" : rsPillars >= 3 ? "text-amber-300" : "text-desk-text"}
+          />
+          {macro && (
+            <Stat
+              label="Liquidation alarms"
+              value={`${macroLPillars} of 4`}
+              note="Model L"
+              tone={macroLPillars >= 3 ? "text-rose-300" : macroLPillars >= 1 ? "text-amber-300" : "text-desk-text"}
+            />
+          )}
+          {typeof macro?.global_breadth_count === "number" && (
+            <Stat
+              label="Global breadth"
+              value={`${macro.global_breadth_count} of 10`}
+              note={`above 50-day · context only`}
+              tone={macro.global_breadth_count <= 2 ? "text-amber-300" : "text-desk-text"}
+            />
+          )}
+          {typeof macro?.xlk_rsp_ratio === "number" && (
+            <Stat
+              label="Tech leadership"
+              value={macro.xlk_rsp_ratio.toFixed(3)}
+              note={`XLK/RSP ${macro.xlk_rsp_above_sma50 ? "above" : "below"} 50-day`}
+              tone={macro.xlk_rsp_above_sma50 ? "text-desk-text" : "text-amber-300"}
+            />
+          )}
         </div>
+
+        {macro && (
+          <button
+            type="button"
+            aria-expanded={showMacroDetails}
+            onClick={() => setShowMacroDetails((v) => !v)}
+            className="mt-3 inline-flex min-h-[36px] items-center gap-1 rounded-control text-[13px] font-medium text-desk-accent hover:underline"
+          >
+            {showMacroDetails ? "Hide pillar detail" : "Show pillar detail"}
+            {showMacroDetails ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+        )}
 
         {/* Expandable RS (5 Pillars), Macro L (4 Alarms) & Secular / Global Breadth Detail */}
         {macro && showMacroDetails && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 rounded-lg border border-desk-border bg-desk-bg p-3 text-xs">
+          <div className="mt-3 grid grid-cols-1 lg:grid-cols-3 gap-3 rounded-lg border border-desk-border bg-desk-bg p-3 text-xs">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-desk-text">Red Swan (RS) — 5 Fragility Pillars</span>
@@ -668,132 +787,83 @@ export function UmblTriageClient({
         )}
       </section>
 
-      {/* Main 3-Column Triage Board + Right Detail Inspector */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        <div className="xl:col-span-8 grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
-          {(["buy", "hold", "wait"] as ActionBucket[]).map((bucketKey) => {
-            const meta = getBucketMeta(bucketKey);
-            const items = buckets[bucketKey];
+      {/* Ranked list (sized by target allocation) + inspector */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+        <div className="min-w-0 space-y-4 xl:col-span-7">
+          {(["full", "half", "def"] as Tier[]).map((tierKey) => {
+            const meta = TIER_META[tierKey];
+            const items = filteredEntries.filter((e) => e.tier === tierKey);
             return (
-              <section
-                key={bucketKey}
-                className="rounded-card border border-desk-border bg-desk-card p-3 space-y-3 min-w-0"
-              >
-                <div className="flex items-center justify-between gap-2 border-b border-desk-border pb-2.5">
-                  <div className="min-w-0">
-                    <h2 className="flex items-center gap-2 text-sm font-bold text-desk-text">
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${meta.dotClass}`} />
-                      <span className="truncate">{meta.title}</span>
-                    </h2>
-                    <p className="text-[11px] text-desk-tertiary mt-0.5">{meta.desc}</p>
-                  </div>
-                  <span className="shrink-0 rounded-full border border-desk-border bg-desk-bg px-2 py-0.5 font-mono text-xs font-bold text-desk-text">
-                    {items.length}
+              <section key={tierKey} aria-label={meta.label}>
+                <div className="mb-2 flex items-baseline gap-2 px-1">
+                  <h2 className={`text-sm font-bold uppercase tracking-wider ${meta.text}`}>{meta.label}</h2>
+                  <span className="text-xs text-desk-tertiary">{meta.range}</span>
+                  <span className="ml-auto font-mono text-xs text-desk-secondary">
+                    {items.length} ticker{items.length === 1 ? "" : "s"}
                   </span>
                 </div>
 
                 {items.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-desk-border bg-desk-bg/60 px-3 py-6 text-center text-xs text-desk-tertiary">
-                    No tickers in this bucket today.
+                  <div className="rounded-lg border border-dashed border-desk-border px-4 py-3 text-[13px] text-desk-tertiary">
+                    None today.
                   </div>
                 ) : (
                   <div className="space-y-2">
                     {items.map((item) => {
-                      const s = item.data;
+                      const d = item.data;
                       const isSelected = selected.sym === item.sym;
-                      const ret1 = s.ret1d_pct;
+                      const ret1 = d.ret1d_pct;
                       return (
                         <button
                           key={item.sym}
                           type="button"
-                          onClick={() => setSelectedSym(item.sym)}
-                          className={`w-full rounded-lg border p-3 text-left transition-colors space-y-2 ${
+                          aria-pressed={isSelected}
+                          onClick={() => pick(item.sym)}
+                          className={`grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 rounded-lg border border-l-4 px-4 py-3 text-left transition-colors sm:grid-cols-[150px_1fr_96px] ${meta.edge} ${
                             isSelected
-                              ? "border-desk-accent bg-desk-raised ring-1 ring-desk-accent/40"
-                              : "border-desk-border bg-desk-bg hover:border-desk-borderStrong hover:bg-desk-raised/60"
+                              ? "border-y-desk-accent border-r-desk-accent bg-desk-raised"
+                              : "border-y-desk-border border-r-desk-border bg-desk-card hover:bg-desk-raised/60"
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-sm font-bold text-desk-text">{item.sym}</span>
-                                {s.green_active && bucketKey !== "buy" && (
-                                  <span
-                                    title="Prior Green Reversal remains active on tracker"
-                                    className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-                                  >
-                                    GRN ACT
-                                  </span>
-                                )}
-                              </div>
-                              <div className="truncate text-[11px] text-desk-tertiary">{item.name}</div>
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <span className="font-mono text-base font-bold text-desk-text">{item.sym}</span>
+                              <span className="truncate text-xs text-desk-tertiary">{item.name}</span>
                             </div>
-                            <div className="shrink-0 text-right font-mono">
-                              <div className="text-xs font-bold text-desk-text">${s.close.toFixed(2)}</div>
+                            <div className="mt-0.5 flex items-center gap-2 font-mono text-[13px]">
+                              <span className="text-desk-secondary">${d.close.toFixed(2)}</span>
                               {typeof ret1 === "number" && (
-                                <div
-                                  className={`flex items-center justify-end gap-0.5 text-[11px] ${
-                                    ret1 >= 0 ? "text-emerald-300" : "text-rose-300"
-                                  }`}
-                                >
-                                  {ret1 >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                                  {ret1 >= 0 ? "+" : ""}
-                                  {ret1.toFixed(2)}%
-                                </div>
+                                <span className={`inline-flex items-center ${ret1 >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                                  {ret1 >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
+                                  {fmtPct(ret1, 2)}
+                                </span>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="rounded border border-desk-border bg-desk-card px-1.5 py-0.5 font-mono text-desk-secondary">
-                              DD {s.dd63_pct.toFixed(1)}%
-                            </span>
-                            {s.b_gate_open ? (
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-mono ${
-                                  s.model_b >= 40
-                                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                                    : "border-desk-border bg-desk-card text-desk-secondary"
-                                }`}
-                              >
-                                B {s.model_b.toFixed(1)}%
+                          <div className="order-3 col-span-2 min-w-0 sm:order-2 sm:col-span-1">
+                            <div className="text-[13px] text-desk-text">{sizingReason(item)}</div>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs text-desk-secondary">
+                              <span className="rounded border border-desk-border bg-desk-bg px-1.5 py-0.5">
+                                Drawdown <span className="font-mono">{fmtPct(d.dd63_pct)}</span>
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-0.5 rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-amber-300">
-                                <Lock className="h-2.5 w-2.5" />
-                                B BLK
+                              <span title={structurePlain(d)} className="rounded border border-desk-border bg-desk-bg px-1.5 py-0.5">
+                                {structureLabel(d.structure_badge)}
                               </span>
-                            )}
-                            <span className={`rounded border px-1.5 py-0.5 font-semibold ${structureBadgeClass(s.structure_badge)}`}>
-                              {shortStructure(s.structure_badge)}
-                            </span>
-                            <span className="rounded border border-desk-border bg-desk-card px-1.5 py-0.5 text-desk-tertiary">
-                              {shortDriver(s.driver_badge)}
-                            </span>
-                            {typeof s.target_alloc_pct === "number" && (
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-mono font-bold ${
-                                  s.target_alloc_pct >= 75
-                                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                                    : s.target_alloc_pct >= 45
-                                    ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
-                                    : "border-rose-500/35 bg-rose-500/10 text-rose-300"
-                                }`}
-                              >
-                                Target {s.target_alloc_pct}%
+                              <span title={driverPlain(d)} className="rounded border border-desk-border bg-desk-bg px-1.5 py-0.5">
+                                {driverLabel(d.driver_badge)}
                               </span>
-                            )}
-                            {typeof s.hurdle_cleared === "boolean" && (
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-mono font-semibold ${
-                                  s.hurdle_cleared
-                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                                }`}
-                              >
-                                {s.hurdle_cleared ? "HRD ✓" : "HRD WAIT"}
-                              </span>
-                            )}
+                            </div>
+                          </div>
+
+                          <div className="order-2 w-24 text-right sm:order-3">
+                            <div className={`font-mono text-2xl font-bold leading-none tabular-nums ${meta.text}`}>
+                              {item.target}%
+                            </div>
+                            <div className="mt-1 text-[11px] uppercase tracking-wider text-desk-tertiary">target</div>
+                            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-desk-bg">
+                              <div className={`h-full ${meta.bar}`} style={{ width: `${Math.max(0, Math.min(100, item.target))}%` }} />
+                            </div>
                           </div>
                         </button>
                       );
@@ -803,376 +873,273 @@ export function UmblTriageClient({
               </section>
             );
           })}
+          <p className="px-1 text-xs text-desk-tertiary">
+            Ranked by target equity allocation. The signal sets direction; hurdles and the secular trend set size.
+          </p>
         </div>
 
-        {/* Sticky Detail Inspector */}
+        {/* Inspector: side panel on desktop, bottom sheet on smaller screens */}
+        {sheetOpen && (
+          <div className="fixed inset-0 z-40 bg-black/60 xl:hidden" aria-hidden="true" onClick={() => setSheetOpen(false)} />
+        )}
         <aside
-          className={`xl:col-span-4 xl:sticky xl:top-20 rounded-card border border-desk-border border-t-4 ${selMeta.topBorderClass} bg-desk-card p-4 space-y-4 min-w-0`}
+          aria-label={`${selected.sym} detail`}
+          className={`${
+            sheetOpen ? "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-y-auto rounded-t-2xl" : "hidden"
+          } min-w-0 border border-desk-border bg-desk-card p-4 sm:p-5 xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-20 xl:z-auto xl:col-span-5 xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto xl:rounded-card`}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-mono text-xl font-bold text-desk-text">{selected.sym}</h2>
-                <span className="text-xs text-desk-secondary truncate">{selected.name}</span>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <h2 className="font-mono text-2xl font-bold text-desk-text">{selected.sym}</h2>
+                <span className="truncate text-[13px] text-desk-secondary">{selected.name}</span>
               </div>
-              <div className="mt-0.5 font-mono text-xs text-desk-secondary">
-                ${selected.data.close.toFixed(2)}
-                {typeof selected.data.ret1d_pct === "number" && (
-                  <span className={selected.data.ret1d_pct >= 0 ? " text-emerald-300" : " text-rose-300"}>
-                    {" "}
-                    ({selected.data.ret1d_pct >= 0 ? "+" : ""}
-                    {selected.data.ret1d_pct.toFixed(2)}%)
-                  </span>
-                )}{" "}
-                · EMA20 ${selected.data.ema20.toFixed(2)}
-              </div>
-              <div className="font-mono text-[11px] text-desk-tertiary mt-0.5">
-                63D Dip: {selected.data.dd63_pct.toFixed(1)}% ({selected.data.dd63_sigma.toFixed(2)}σ)
+              <div className="mt-0.5 font-mono text-[13px] text-desk-secondary">
+                ${s.close.toFixed(2)}
+                {typeof s.ret1d_pct === "number" && (
+                  <span className={s.ret1d_pct >= 0 ? " text-emerald-300" : " text-rose-300"}> {fmtPct(s.ret1d_pct, 2)}</span>
+                )}
+                <span className="text-desk-tertiary"> · drawdown {fmtPct(s.dd63_pct)} from 63-day high</span>
               </div>
             </div>
-            <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap ${selMeta.badgeClass}`}>
-              {selMeta.shortLabel}
-            </span>
+            <div className="flex shrink-0 items-start gap-3">
+              <div className="text-right">
+                <div className={`font-mono text-4xl font-bold leading-none tabular-nums ${tier.text}`}>{selected.target}%</div>
+                <div className={`mt-1 text-xs font-semibold ${tier.text}`}>{tier.label}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetOpen(false)}
+                aria-label="Close detail"
+                className="flex h-11 w-11 items-center justify-center rounded-control border border-desk-border bg-desk-raised text-desk-secondary xl:hidden"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
 
-          {/* Plain-English What To Do Today + 1+2+4 Target Allocation */}
-          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-desk-tertiary">
-              What To Do Today
-            </div>
-            <p className="text-xs sm:text-sm leading-relaxed text-desk-text">
-              {buildPlainSummary(selected.sym, selected.data)}
+          {/* Allocation scale with tier boundaries */}
+          <div className="relative mt-4 h-2.5 w-full rounded-full bg-desk-bg ring-1 ring-desk-border">
+            <div className={`h-full rounded-full ${tier.bar}`} style={{ width: `${Math.max(1.5, Math.min(100, selected.target))}%` }} />
+            <span className="absolute -top-1 left-[45%] h-[18px] w-px bg-desk-text/70" />
+            <span className="absolute -top-1 left-[75%] h-[18px] w-px bg-desk-text/70" />
+          </div>
+          <div className="relative mt-1 h-4 text-[11px] text-desk-tertiary">
+            <span className="absolute left-0">Defensive</span>
+            <span className="absolute left-[45%] pl-1">Half size · 45%</span>
+            <span className="absolute left-[75%] pl-1">Full · 75%</span>
+          </div>
+
+          {/* Decision */}
+          <div className="mt-4">
+            <div className="text-xs font-semibold uppercase tracking-wider text-desk-tertiary">What to do today</div>
+            <p className="mt-1.5 text-base font-semibold leading-snug text-desk-text">
+              Size {selected.sym} at {selected.target}% of a full position.
             </p>
-            {typeof selected.data.target_alloc_pct === "number" && (
-              <div className="rounded border border-desk-border bg-desk-card p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-desk-text">1+2+4 Target Allocation</span>
-                  <span className="font-mono font-bold text-desk-accent">
-                    {selected.data.target_alloc_pct}% Equity
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full border border-desk-border bg-desk-bg">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      selected.data.target_alloc_pct >= 75
-                        ? "bg-emerald-400"
-                        : selected.data.target_alloc_pct >= 45
-                        ? "bg-sky-400"
-                        : "bg-rose-400"
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, selected.data.target_alloc_pct))}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-desk-tertiary">
-                  <span>{selected.data.allocation_label}</span>
-                  <span>
-                    {selected.data.secular_bull
-                      ? "Mitigation 1 (Secular Bull: trim, don't 0%)"
-                      : "Mitigation 2 (Secular Bear: full defense)"}
-                  </span>
-                </div>
+            <p className="mt-1.5 text-sm leading-relaxed text-desk-secondary">{buildPlainSummary(selected.sym, s)}</p>
+            {signalDiffers(selected) && (
+              <div className="mt-3 flex gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-[13px] leading-relaxed text-desk-text">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <span>
+                  <strong>Signal and size differ.</strong> The {SIGNAL_LABEL[selected.signal].toLowerCase()} alone says
+                  “{s.posture}”. The allocation layer sets {selected.target}%
+                  {s.hurdle_capped ? " because no re-entry hurdle has cleared" : ""}
+                  {selected.signal === "wait" && s.secular_bull ? " and keeps a core position while the secular bull holds" : ""}.
+                </span>
               </div>
             )}
-            <div className={`text-xs font-semibold ${selMeta.textClass}`}>
-              Base Posture: {selected.data.posture}
-            </div>
           </div>
 
-          {/* All 6 Visual Gauges */}
-          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-desk-tertiary">
-              All 6 UMBL-RS Gauges
-            </div>
-            <GaugeBar
-              label="U · Trend Compass"
-              value={selected.data.u_zeroma_v2_ema3}
-              subText={`${selected.data.u_zeroma_v2_ema3.toFixed(1)}%`}
-              barColorClass={
-                selected.data.u_zeroma_v2_ema3 >= 52
-                  ? "bg-emerald-400"
-                  : selected.data.u_zeroma_v2_ema3 < 42
-                  ? "bg-rose-400"
-                  : "bg-amber-400"
-              }
-              hint="< 42% Defensive · ≥ 52% Bull"
-            />
-            <GaugeBar
-              label="M · Crash Speedometer"
-              value={selected.data.m_ema5}
-              subText={`${selected.data.m_ema5.toFixed(1)}% (dM ${selected.data.dm_ema5 >= 0 ? "+" : ""}${selected.data.dm_ema5.toFixed(1)})`}
-              barColorClass={selected.data.m_ema5 >= 70 ? "bg-rose-400" : selected.data.m_ema5 >= 45 ? "bg-amber-400" : "bg-sky-400"}
-              hint="≥ 70% Warn · ≥ 85% Emergency · Negative dM = cooling"
-            />
-            <GaugeBar
-              label={selected.data.b_gate_open ? "B · Bottom Detector (Gated)" : "B · Bottom Detector (LOCKED)"}
-              value={selected.data.model_b}
-              subText={
-                selected.data.b_gate_open
-                  ? `${selected.data.model_b.toFixed(1)}%`
-                  : `0.0% (raw ${selected.data.model_b_raw.toFixed(1)}%)`
-              }
-              barColorClass={
-                !selected.data.b_gate_open
-                  ? "bg-amber-400/50"
-                  : selected.data.model_b >= 40
-                  ? "bg-emerald-400"
-                  : "bg-desk-tertiary"
-              }
-              hint={
-                selected.data.b_gate_open
-                  ? "≥ 40% + DC OK triggers Green Reversal"
-                  : "Locked near highs — unlocks at -10% or -1.25σ dip"
-              }
-            />
-            <GaugeBar
-              label="L · Liquidation Counter"
-              value={selected.data.model_l}
-              subText={`${selected.data.model_l} / 100`}
-              barColorClass={
-                selected.data.model_l >= 80
-                  ? "bg-rose-500"
-                  : selected.data.model_l >= 60
-                  ? "bg-amber-400"
-                  : selected.data.model_l >= 20
-                  ? "bg-sky-400"
-                  : "bg-emerald-400"
-              }
-              hint="0–40 Calm · 60 Block · 80+ Crash"
-            />
-            <GaugeBar
-              label="RS · Red Swan Radar"
-              value={rsEma5}
-              subText={`${rsEma5.toFixed(1)} (${rsPillars}/5)`}
-              barColorClass={rsPillars >= 4 && rsEma5 >= 70 ? "bg-rose-400" : "bg-purple-400"}
-              hint="Alert ≥ 70 with ≥ 4/5 stressed pillars near highs"
-            />
-            <div className="flex items-center justify-between border-t border-desk-border pt-2.5 text-xs">
-              <span className="font-medium text-desk-text">DC · Dead-Cat Anti-Trap Gate</span>
-              <span
-                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono font-bold ${
-                  selected.data.dc_cleared
-                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                    : "border-rose-500/35 bg-rose-500/15 text-rose-300"
-                }`}
-              >
-                {selected.data.dc_cleared ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> OK (OPEN)
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="h-3.5 w-3.5" /> CLOSED (WAIT)
-                  </>
-                )}
-              </span>
-            </div>
-          </div>
-
-          {/* Two Non-Scored Context Cards */}
-          <div className="grid grid-cols-1 gap-2 text-xs">
-            <div className="rounded-lg border border-desk-border bg-desk-bg p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-desk-text">Driver Badge</span>
-                <span className="font-mono text-desk-accent">{selected.data.driver_badge}</span>
-              </div>
-              <p className="text-desk-secondary mt-1">{driverPlain(selected.data)}</p>
-            </div>
-            <div className="rounded-lg border border-desk-border bg-desk-bg p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-desk-text">Structure Badge</span>
-                <span className={`rounded border px-1.5 py-0.5 font-mono font-semibold ${structureBadgeClass(selected.data.structure_badge)}`}>
-                  {selected.data.structure_badge}
-                </span>
-              </div>
-              <p className="text-desk-secondary mt-1">{structurePlain(selected.data)}</p>
-            </div>
-          </div>
-
-          {/* #2 HRD: Re-Entry Hurdles Checklist */}
-          {typeof selected.data.hurdle_cleared === "boolean" && (
-            <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-desk-text">Re-Entry Hurdles (#2 HRD)</span>
-                <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold ${
-                    selected.data.hurdle_cleared
-                      ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                      : "border-amber-500/35 bg-amber-500/10 text-amber-300"
-                  }`}
-                >
-                  {selected.data.hurdle_cleared ? "CLEARED" : selected.data.hurdle_capped ? "CAPPED @ 50%" : "PENDING"}
-                </span>
-              </div>
-              <div className="space-y-1.5 text-[11px]">
-                <div className="flex items-center justify-between gap-2 rounded border border-desk-border bg-desk-card px-2.5 py-1.5">
-                  <span className="text-desk-secondary">
-                    10W/50D Reclaim (&gt; ${selected.data.sma50?.toFixed(2) ?? "—"} &amp; EMA20 ${selected.data.ema20.toFixed(2)})
-                  </span>
-                  <span className={`shrink-0 font-mono font-bold ${selected.data.hurdle_wk_ma_ok ? "text-emerald-300" : "text-desk-tertiary"}`}>
-                    {selected.data.hurdle_wk_ma_ok ? "YES" : "NO"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded border border-desk-border bg-desk-card px-2.5 py-1.5">
-                  <span className="text-desk-secondary">
-                    61.8% Drop Retracement ({selected.data.hurdle_fib_retrace_pct?.toFixed(1) ?? "—"}%)
-                  </span>
-                  <span className={`shrink-0 font-mono font-bold ${selected.data.hurdle_fib618_ok ? "text-emerald-300" : "text-desk-tertiary"}`}>
-                    {selected.data.hurdle_fib618_ok ? "YES" : "NO"}
-                  </span>
-                </div>
-              </div>
-              <p className="text-[11px] text-desk-tertiary">
-                Either hurdle unlocks step-ups above 50% equity.
+          <div className="mt-4 rounded-lg border border-desk-border bg-desk-bg p-3">
+            <div className="text-xs font-semibold uppercase tracking-wider text-desk-tertiary">What would change this</div>
+            <p className="mt-1 text-[13px] leading-relaxed text-desk-text">{buildNextTrigger(s)}</p>
+            {s.hurdle_capped && (
+              <p className="mt-1 text-[13px] leading-relaxed text-desk-text">
+                Size rises above 50% once price closes above ${s.sma50?.toFixed(2) ?? "—"} (50-day) and ${s.ema20.toFixed(2)} (EMA20),
+                or retraces 61.8% of the drop (now {s.hurdle_fib_retrace_pct?.toFixed(1) ?? "—"}%).
               </p>
-            </div>
-          )}
-
-          {/* #4 PROB: Causal 63-Day Historical Odds */}
-          {typeof selected.data.prob_dd10_63d_pct === "number" && (
-            <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-desk-text">63D Historical Odds (#4 PROB)</span>
-                <span className="font-mono text-[11px] text-desk-tertiary">
-                  N={selected.data.hist_state_n ?? 0} days
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
-                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-desk-tertiary">-5% Dip</span>
-                  <span className="font-bold text-desk-text">{selected.data.prob_dd5_63d_pct?.toFixed(1)}%</span>
-                </div>
-                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-desk-tertiary">-10% Drop</span>
-                  <span className={`font-bold ${(selected.data.prob_dd10_63d_pct ?? 0) >= 35 ? "text-rose-300" : (selected.data.prob_dd10_63d_pct ?? 0) >= 22 ? "text-amber-300" : "text-emerald-300"}`}>
-                    {selected.data.prob_dd10_63d_pct?.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-desk-tertiary">-20% Crash</span>
-                  <span className={`font-bold ${(selected.data.prob_dd20_63d_pct ?? 0) >= 20 ? "text-rose-300" : "text-desk-secondary"}`}>
-                    {selected.data.prob_dd20_63d_pct?.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="rounded border border-desk-border bg-desk-card px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-desk-tertiary">Avg 3M Ret</span>
-                  <span className={`font-bold ${(selected.data.hist_avg_ret63d_pct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
-                    {(selected.data.hist_avg_ret63d_pct ?? 0) >= 0 ? "+" : ""}
-                    {selected.data.hist_avg_ret63d_pct?.toFixed(2)}%
-                  </span>
-                </div>
-              </div>
-              <p className="text-[11px] text-desk-tertiary">
-                Strictly causal base rates for this Secular × Regime state (lagged 63 trading days).
-              </p>
-            </div>
-          )}
-
-          {/* Dynamic Next Trigger */}
-          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 text-xs space-y-1">
-            <div className="font-semibold text-desk-text">What Would Change This Decision?</div>
-            <p className="text-desk-secondary leading-relaxed">{buildNextTrigger(selected.data)}</p>
+            )}
           </div>
 
-          {/* Live All Other Models Cross-Check */}
-          <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-desk-text">All Other Models (Live)</span>
-              <span className="text-[11px] text-desk-tertiary">Cross-Check</span>
-            </div>
-
-            {/* Adaptive Wheel */}
-            <div className="rounded border border-desk-border bg-desk-card p-2.5 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <Link href="/wheel" className="font-semibold text-desk-accent hover:underline">
-                  Adaptive Wheel &rarr;
-                </Link>
-                {wheelCheck && (
+          <div className="mt-4">
+            <Section title="Model gauges" summary={`${signalName(s.regime)}`} defaultOpen>
+              <div className="space-y-4 pt-1">
+                <Gauge
+                  label="U · Trend compass"
+                  value={s.u_zeroma_v2_ema3}
+                  valueText={`${s.u_zeroma_v2_ema3.toFixed(1)}%`}
+                  marks={[
+                    { at: 42, label: "42" },
+                    { at: 52, label: "52" },
+                  ]}
+                  tone={s.u_zeroma_v2_ema3 >= 52 ? "bg-emerald-400" : s.u_zeroma_v2_ema3 < 42 ? "bg-rose-400" : "bg-amber-400"}
+                  polarity="Higher is better"
+                  hint="Trend strength · exit under 42, bull from 52"
+                />
+                <Gauge
+                  label="M · Crash speedometer"
+                  value={s.m_ema5}
+                  valueText={`${s.m_ema5.toFixed(1)}% · ${s.dm_ema5 <= 0 ? "cooling" : "rising"} ${fmtPct(s.dm_ema5).replace("%", "")}`}
+                  marks={[
+                    { at: 70, label: "70" },
+                    { at: 85, label: "85" },
+                  ]}
+                  tone={s.m_ema5 >= 70 ? "bg-rose-400" : s.m_ema5 >= 45 ? "bg-amber-400" : "bg-emerald-400"}
+                  polarity="Higher is worse"
+                  hint="Panic speed · warn 70, emergency 85"
+                />
+                <Gauge
+                  label={s.b_gate_open ? "B · Bottom detector" : "B · Bottom detector (locked near highs)"}
+                  value={s.model_b}
+                  valueText={s.b_gate_open ? `${s.model_b.toFixed(1)}%` : `locked · raw ${s.model_b_raw.toFixed(1)}%`}
+                  marks={[{ at: 40, label: "40" }]}
+                  tone={!s.b_gate_open ? "bg-desk-tertiary/50" : s.model_b >= 40 ? "bg-emerald-400" : "bg-desk-tertiary"}
+                  polarity="Higher is better"
+                  hint={s.b_gate_open ? "Reversal from 40 with the dead-cat gate open" : "Unlocks after a 10% dip"}
+                />
+                <Gauge
+                  label="L · Liquidation counter"
+                  value={s.model_l}
+                  valueText={`${s.model_l} of 100`}
+                  marks={[
+                    { at: 60, label: "60" },
+                    { at: 80, label: "80" },
+                  ]}
+                  tone={s.model_l >= 80 ? "bg-rose-400" : s.model_l >= 60 ? "bg-amber-400" : "bg-emerald-400"}
+                  polarity="Higher is worse"
+                  hint="Panic signals · block 60, crash 80"
+                />
+                <Gauge
+                  label="RS · Red Swan radar"
+                  value={rsEma5}
+                  valueText={`${rsEma5.toFixed(1)} · ${rsPillars} of 5 pillars`}
+                  marks={[{ at: 70, label: "70" }]}
+                  tone={rsPillars >= 4 && rsEma5 >= 70 ? "bg-rose-400" : "bg-emerald-400"}
+                  polarity="Higher is worse"
+                  hint="Early-top fragility · alert from 70"
+                />
+                <div className="flex items-center justify-between gap-2 text-[13px]">
+                  <span className="font-medium text-desk-text">DC · Dead-cat gate</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      wheelCheck.inBlackout
-                        ? "bg-rose-500/15 text-rose-300"
-                        : "bg-desk-raised text-desk-secondary"
-                    }`}
+                    className={`inline-flex items-center gap-1 font-semibold ${s.dc_cleared ? "text-emerald-300" : "text-rose-300"}`}
                   >
-                    {wheelCheck.inBlackout ? "BLACKOUT" : `Earnings ${wheelCheck.daysToEarnings}d`}
+                    {s.dc_cleared ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+                    {s.dc_cleared ? "Open: bounces can be trusted" : "Closed: wait"}
                   </span>
-                )}
+                </div>
               </div>
-              {wheelCheck ? (
-                <div className="text-desk-secondary space-y-0.5">
-                  <div>
-                    <strong className="text-desk-text">{wheelCheck.regimeLabel}</strong> · State:{" "}
-                    <span className="font-mono">{wheelCheck.state}</span>
-                  </div>
-                  <div className="text-desk-tertiary">{wheelCheck.directiveHeadline}</div>
-                </div>
-              ) : (
-                <div className="text-desk-tertiary">
-                  {selected.isIndex
-                    ? "Index benchmark (feeds Layer-1 macro rules; no Wheel slot)."
-                    : "No active Wheel slot for this ticker."}
-                </div>
-              )}
-            </div>
+            </Section>
 
-            {/* CSP-Scanner */}
-            <div className="rounded border border-desk-border bg-desk-card p-2.5 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <Link href="/" className="font-semibold text-desk-accent hover:underline">
-                  CSP-Scanner &rarr;
-                </Link>
-                <span className="font-mono text-[10px] text-desk-tertiary">
-                  {crossModels.cspSetupCount} live setup{crossModels.cspSetupCount === 1 ? "" : "s"}
-                </span>
-              </div>
-              {cspCheck ? (
-                <div className="text-desk-secondary">
-                  <strong className="text-emerald-300">Active Put:</strong>{" "}
-                  <span className="font-mono">
-                    ${cspCheck.strike.toFixed(2)} ({cspCheck.dte}d) · {cspCheck.rocAnnualPct.toFixed(1)}% ann
-                  </span>{" "}
-                  · Score {cspCheck.score}
-                </div>
-              ) : cspHeldBack ? (
-                <div className="text-amber-300">Held back: {cspHeldBack}</div>
-              ) : (
-                <div className="text-desk-tertiary">No active CSP setup on {selected.sym} in the latest scan.</div>
-              )}
-            </div>
+            {typeof s.hurdle_cleared === "boolean" && (
+              <Section
+                title="Re-entry hurdles"
+                summary={s.hurdle_cleared ? "Cleared" : s.hurdle_capped ? "Capped at 50%" : "Pending"}
+                summaryClass={s.hurdle_cleared ? "text-emerald-300" : "text-amber-300"}
+              >
+                <ul className="space-y-1.5 text-[13px]">
+                  <li className="flex items-center justify-between gap-3">
+                    <span className="text-desk-secondary">
+                      Close above 50-day (${s.sma50?.toFixed(2) ?? "—"}) and EMA20 (${s.ema20.toFixed(2)})
+                    </span>
+                    <span className={`shrink-0 font-semibold ${s.hurdle_wk_ma_ok ? "text-emerald-300" : "text-desk-secondary"}`}>
+                      {s.hurdle_wk_ma_ok ? "Met" : "Not met"}
+                    </span>
+                  </li>
+                  <li className="flex items-center justify-between gap-3">
+                    <span className="text-desk-secondary">
+                      Retrace 61.8% of the drop (now {s.hurdle_fib_retrace_pct?.toFixed(1) ?? "—"}%)
+                    </span>
+                    <span className={`shrink-0 font-semibold ${s.hurdle_fib618_ok ? "text-emerald-300" : "text-desk-secondary"}`}>
+                      {s.hurdle_fib618_ok ? "Met" : "Not met"}
+                    </span>
+                  </li>
+                </ul>
+                <p className="mt-2 text-xs text-desk-tertiary">Either one lifts the 50% cap.</p>
+              </Section>
+            )}
 
-            {/* IRA Plan */}
-            <div className="rounded border border-desk-border bg-desk-card p-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Link href="/ira" className="font-semibold text-desk-accent hover:underline">
-                  IRA Plan &rarr;
-                </Link>
-                {crossModels.iraAsOfDate && (
-                  <span className="font-mono text-[10px] text-desk-tertiary">{crossModels.iraAsOfDate}</span>
-                )}
-              </div>
-              {crossModels.iraStrategies.length > 0 ? (
-                <div className="space-y-1">
-                  {crossModels.iraStrategies.map((st) => (
-                    <div key={st.id} className="flex items-center justify-between gap-2">
-                      <span className="text-desk-secondary font-medium">{st.name}</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          st.regime === "GREEN"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : st.regime === "YELLOW"
-                            ? "bg-amber-500/15 text-amber-300"
-                            : "bg-rose-500/15 text-rose-300"
-                        }`}
-                      >
-                        {st.regime} · {st.label}
-                      </span>
-                    </div>
-                  ))}
+            {typeof s.prob_dd10_63d_pct === "number" && (
+              <Section
+                title="63-day historical odds"
+                summary={`${s.prob_dd10_63d_pct.toFixed(0)}% chance of a 10% drop`}
+                summaryClass={s.prob_dd10_63d_pct >= 35 ? "text-rose-300" : s.prob_dd10_63d_pct >= 22 ? "text-amber-300" : "text-desk-secondary"}
+              >
+                <div className="grid grid-cols-4 gap-3">
+                  <Stat label="5% dip" value={`${s.prob_dd5_63d_pct?.toFixed(0)}%`} />
+                  <Stat label="10% drop" value={`${s.prob_dd10_63d_pct.toFixed(0)}%`} tone={s.prob_dd10_63d_pct >= 35 ? "text-rose-300" : "text-desk-text"} />
+                  <Stat label="20% crash" value={`${s.prob_dd20_63d_pct?.toFixed(0)}%`} tone={(s.prob_dd20_63d_pct ?? 0) >= 20 ? "text-rose-300" : "text-desk-text"} />
+                  <Stat
+                    label="Avg 3-mo return"
+                    value={fmtPct(s.hist_avg_ret63d_pct ?? 0)}
+                    tone={(s.hist_avg_ret63d_pct ?? 0) >= 0 ? "text-desk-text" : "text-rose-300"}
+                  />
                 </div>
-              ) : (
-                <div className="text-desk-tertiary">IRA Plan feed currently unavailable.</div>
-              )}
-            </div>
+                <p className="mt-2 text-xs text-desk-tertiary">
+                  Base rates from {s.hist_state_n ?? 0} past days in this secular and signal state, lagged 63 trading days.
+                </p>
+              </Section>
+            )}
+
+            <Section title="Context" summary={`${structureLabel(s.structure_badge)} · ${driverLabel(s.driver_badge)}`}>
+              <div className="space-y-2 text-[13px] leading-relaxed text-desk-secondary">
+                <p>
+                  <strong className="text-desk-text">{structureLabel(s.structure_badge)}.</strong> {structurePlain(s)}
+                </p>
+                <p>
+                  <strong className="text-desk-text">{driverLabel(s.driver_badge)}.</strong> {driverPlain(s)}
+                </p>
+              </div>
+            </Section>
+
+            <Section
+              title="Other models"
+              summary={[wheelCheck ? "Wheel" : null, cspCheck ? "CSP put" : cspHeldBack ? "CSP held back" : null].filter(Boolean).join(" · ") || "No overlap"}
+            >
+              <dl className="space-y-2.5 text-[13px]">
+                <div>
+                  <dt>
+                    <Link href="/wheel" className="font-semibold text-desk-accent hover:underline">
+                      Adaptive Wheel
+                    </Link>
+                  </dt>
+                  <dd className="text-desk-secondary">
+                    {wheelCheck
+                      ? `${wheelCheck.regimeLabel} · ${wheelCheck.state} · ${wheelCheck.directiveHeadline}${
+                          wheelCheck.inBlackout ? " · earnings blackout" : ` · earnings in ${wheelCheck.daysToEarnings}d`
+                        }`
+                      : selected.isIndex
+                      ? "Index benchmark; no Wheel slot."
+                      : "No Wheel slot for this ticker."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <Link href="/" className="font-semibold text-desk-accent hover:underline">
+                      CSP-Scanner
+                    </Link>
+                  </dt>
+                  <dd className="text-desk-secondary">
+                    {cspCheck
+                      ? `Active put $${cspCheck.strike.toFixed(2)}, ${cspCheck.dte} days, ${cspCheck.rocAnnualPct.toFixed(1)}% annualized, score ${cspCheck.score}`
+                      : cspHeldBack
+                      ? `Held back: ${cspHeldBack}`
+                      : `No setup on ${selected.sym} in the latest scan.`}
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <Link href="/ira" className="font-semibold text-desk-accent hover:underline">
+                      IRA Plan
+                    </Link>
+                  </dt>
+                  <dd className="text-desk-secondary">
+                    {crossModels.iraStrategies.length > 0
+                      ? crossModels.iraStrategies.map((st) => `${st.name}: ${st.regime.toLowerCase()} (${st.label})`).join(" · ")
+                      : "Feed unavailable."}
+                  </dd>
+                </div>
+              </dl>
+            </Section>
           </div>
         </aside>
       </div>
@@ -1180,7 +1147,7 @@ export function UmblTriageClient({
       {/* Plain-English Glossary Modal */}
       {glossaryOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="umbl-glossary-title"
@@ -1199,9 +1166,10 @@ export function UmblTriageClient({
                 </p>
               </div>
               <button
+                ref={glossaryCloseRef}
                 type="button"
                 onClick={() => setGlossaryOpen(false)}
-                className="rounded-control border border-desk-border bg-desk-raised p-1.5 text-desk-secondary hover:text-desk-text"
+                className="rounded-control border border-desk-border bg-desk-raised flex h-11 w-11 items-center justify-center text-desk-secondary hover:text-desk-text"
                 aria-label="Close glossary"
               >
                 <X className="h-4 w-4" />
@@ -1223,10 +1191,10 @@ export function UmblTriageClient({
             <div className="rounded-lg border border-desk-border bg-desk-bg p-3 space-y-1.5 text-xs text-desk-secondary">
               <div className="font-semibold text-desk-text">Two Non-Scored Stock Context Badges</div>
               <p>
-                <strong className="text-desk-text">Driver (MACRO vs. IDIO):</strong> Tells you whether the drop happened with the whole market (<em>MACRO</em>) or on stock-specific news (<em>IDIO</em>, beta-adjusted 21-day return vs. SPY).
+                <strong className="text-desk-text">Driver (Market-driven vs. Stock-specific):</strong> Tells you whether the drop happened with the whole market or on stock-specific news (beta-adjusted 21-day return vs. SPY).
               </p>
               <p>
-                <strong className="text-desk-text">Structure (BASE / HOLD / BOUNCE / FLUSH):</strong> Tells you whether the 10-day washout low has held for 2+ days with relative strength turning up (<em>BASE</em> — stronger floor) vs. a fresh Day 0–1 drop (<em>FLUSH</em> — knife-catching risk).
+                <strong className="text-desk-text">Structure (Base / Hold / Bounce / Flush):</strong> Tells you whether the 10-day washout low has held for 2+ days with relative strength turning up (<em>Base</em> — stronger floor) vs. a fresh Day 0–1 drop (<em>Flush</em> — knife-catching risk).
               </p>
             </div>
           </div>
