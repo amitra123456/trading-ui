@@ -63,20 +63,18 @@ const COMPANY_NAMES: Record<string, string> = {
   BIL: "SPDR 1–3M T-Bill ETF",
 };
 
-const PLAIN_META: Record<string, { name: string; code: string; best: string; curveKey: CurveKey; mcKey: string }> = {
+const PLAIN_META: Record<string, { name: string; code: string; best: string; curveKey: CurveKey }> = {
   big8_5050: {
     name: "Big Eight 50/50",
     code: "Big-8 50/50",
-    best: "Best balance. Cuts 2022-style drops and trades half as often.",
+    best: "Steady all-rounder. Smooth in choppy sideways markets with the lowest turnover.",
     curveKey: "big8_5050",
-    mcKey: "50/50 Big-8 1.0x",
   },
-  big8_weather: {
-    name: "Big Eight Weather",
-    code: "Big-8 Weather",
-    best: "Pure volatility scaling. Faster rebound after sharp V-shaped sell-offs.",
-    curveKey: "big8_weather",
-    mcKey: "Current Weather",
+  big8_l1: {
+    name: "Big Eight L1 Shield",
+    code: "Big-8 L1",
+    best: "Crash shield. Goes 100% T-bills in confirmed bears and re-enters early on EMA(20/200).",
+    curveKey: "big8_l1",
   },
 };
 
@@ -185,9 +183,9 @@ function Card({ children, className = "" }: { children: React.ReactNode; classNa
 }
 
 export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState }) {
-  // Showcase strictly the 2 Big-8 strategies (zero leverage) matching /ira's 2-plan picker.
+  // Showcase strictly the 2 Big-8 strategies (Weather removed): Big Eight 50/50 and Big Eight L1 Shield.
   const plans = useMemo(() => {
-    const wanted = ["big8_5050", "big8_weather"];
+    const wanted = ["big8_5050", "big8_l1"];
     const found = wanted
       .map((id) => data.strategies.find((s) => s.id === id))
       .filter((s): s is QqqAlphaStrategy => Boolean(s));
@@ -217,7 +215,6 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
     code: strategy.short_name,
     best: strategy.tagline,
     curveKey: "big8_5050" as CurveKey,
-    mcKey: "50/50 Big-8 1.0x",
   };
   const curveKey = meta.curveKey;
 
@@ -235,6 +232,7 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
   const feedQqq = range === "max" ? data.benchmarks.qqq_2011 : null;
   const tradesPerYear = strategy.metrics.trades_per_yr ?? (strategy.id === "big8_5050" ? 3.5 : 7.5);
   const is5050 = strategy.id === "big8_5050";
+  const isL1 = strategy.id === "big8_l1";
 
   const yearly = useMemo(() => {
     const from = Number(startYear) + (firstPt && firstPt.date.slice(5, 7) !== "01" && range !== "max" ? 1 : 0);
@@ -291,16 +289,18 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
   const heroQqqDrop = Math.abs(heroQqq.max_dd_pct);
   const stale = clock !== null && clock.daysOld >= 2;
 
-  // Monte Carlo source lives inside big8_5050.monte_carlo for both strategies.
-  const mcRoot = data.strategies.find((s) => s.id === "big8_5050")?.monte_carlo;
-  const mcDist = mcRoot?.bootstrap_5y_10k?.[meta.mcKey]?.end_100k;
-  const mcCrash = mcRoot?.nightmare_dotcom_gfc?.[meta.mcKey];
-  const mcQqqCrash = mcRoot?.nightmare_dotcom_gfc?.["QQQ B&H"];
-  const mcRoll10 = mcRoot?.rolling_windows?.["10Y"]?.[meta.mcKey];
-  const mcP5 = mcDist ? mcDist.p5 / 100_000 : 1.31;
-  const mcP50 = mcDist ? mcDist.p50 / 100_000 : 2.49;
-  const mcP90 = mcDist ? mcDist.p90 / 100_000 : 4.15;
+  // Monte Carlo source: big8_5050.monte_carlo for 50/50, big8_l1.l1_mc for L1 Shield.
+  const mcRoot50 = data.strategies.find((s) => s.id === "big8_5050")?.monte_carlo;
+  const mcDist50 = mcRoot50?.bootstrap_5y_10k?.["50/50 Big-8 1.0x"]?.end_100k;
+  const l1Mc = data.strategies.find((s) => s.id === "big8_l1")?.l1_mc;
+
+  const mcP5 = isL1 && l1Mc ? l1Mc.end_p5 / 100_000 : mcDist50 ? mcDist50.p5 / 100_000 : 1.3;
+  const mcP50 = isL1 && l1Mc ? l1Mc.end_p50 / 100_000 : mcDist50 ? mcDist50.p50 / 100_000 : 2.52;
+  const mcP90 = isL1 && l1Mc ? l1Mc.end_p90 / 100_000 : mcDist50 ? mcDist50.p90 / 100_000 : 4.13;
   const mcMax = mcP90 * 1.15;
+  const mcBeat10Y = isL1 && l1Mc ? l1Mc.rolling_10y_beat_qqq_pct : mcRoot50?.rolling_windows?.["10Y"]?.["50/50 Big-8 1.0x"]?.pct_gt_qqq;
+  const mcCrashMdd = isL1 && l1Mc ? l1Mc.crash_med_mdd : mcRoot50?.nightmare_dotcom_gfc?.["50/50 Big-8 1.0x"]?.med_mdd;
+  const mcQqqCrashMdd = isL1 && l1Mc ? l1Mc.qqq_crash_med_mdd : mcRoot50?.nightmare_dotcom_gfc?.["QQQ B&H"]?.med_mdd;
 
   const handleCapitalChange = (val: string) => {
     setCapitalInput(val);
@@ -340,23 +340,23 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
         {
           key: "GREEN",
           hold: "95–100% Big-8 stocks (no leverage)",
-          when: "Calm market (QQQ 21-day volatility ≤ ~21%)",
+          when: "BULL or RECOVERY state AND calm volatility (Vol21 ≤ ~20%)",
         },
         {
           key: "YELLOW",
           hold: lightKey === "YELLOW" ? `${stockPct}% Big-8 stocks, ${cashPct}% ${cashSym}` : "50–94% Big-8 stocks, rest in SGOV",
-          when: "Choppy market (QQQ 21-day volatility ~21% to 40%)",
+          when: "BULL or RECOVERY (EMA20 > EMA200) with elevated volatility",
         },
         {
           key: "RED",
-          hold: "Below 50% Big-8 stocks, rest in SGOV T-bills",
-          when: "Stormy market (QQQ 21-day volatility above 40%)",
+          hold: "0% Big-8 stocks — 100% parked in SGOV T-bills",
+          when: "Confirmed BEAR (EMA50 < EMA200 × 0.975) until EMA20 > EMA200",
         },
       ];
 
   const liveDetail = is5050
     ? `Weather sleeve sets ${Math.round((live.weather_target ?? 0.67) * 100)}% (from ${live.qqq_realised_vol_pct.toFixed(1)}% QQQ 21-day vol). Trend sleeve is ${(live.primary_state ?? 1) === 1 ? "ON (100%)" : "OFF (0%)"} with regime ${live.regime_4bucket || "BULL_PULLBACK"} (EMA50 $${(live.ema_fast ?? data.market.ema50).toFixed(2)} vs EMA200 $${(live.ema_slow ?? data.market.ema200).toFixed(2)}).`
-    : `Pure volatility scaling sets exposure to min(100%, 20% ÷ ${live.qqq_realised_vol_pct.toFixed(1)}%) = ${Math.round(live.target_invested * 100)}%. Idle cash sits in ${cashSym} T-bills.`;
+    : `State: ${live.state_label || "BULL"}. Weather sleeve sets ${Math.round((live.weather_target ?? 0.7) * 100)}% (from ${live.qqq_realised_vol_pct.toFixed(1)}% Vol21). EMA20 $${(live.ema_rec_fast ?? 0).toFixed(2)} · EMA50 $${(live.ema_fast ?? data.market.ema50).toFixed(2)} · EMA200 $${(live.ema_slow ?? data.market.ema200).toFixed(2)}. Exits to 0% if EMA50 < $${(live.flip_to_bear_ema50 ?? 0).toFixed(2)}.`;
 
   return (
     <div className="space-y-7 pb-12">
@@ -1076,10 +1076,11 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
             </div>
             <p className="text-sm leading-relaxed text-desk-text">
               From 10,000 paired bootstrap paths.
-              {mcRoll10 ? ` Beat QQQ in ${mcRoll10.pct_gt_qqq.toFixed(0)}% of rolling 10-year windows.` : ""}
-              {mcCrash && mcQqqCrash
-                ? ` In an injected Dot-Com + 2008 crash stress test, median worst drop was ${mcCrash.med_mdd.toFixed(1)}% vs ${mcQqqCrash.med_mdd.toFixed(1)}% for QQQ.`
+              {mcBeat10Y !== undefined ? ` Beat QQQ in ${mcBeat10Y.toFixed(0)}% of rolling 10-year windows.` : ""}
+              {mcCrashMdd !== undefined && mcQqqCrashMdd !== undefined
+                ? ` In an injected Dot-Com + 2008 crash stress test, median worst drop was ${mcCrashMdd.toFixed(1)}% vs ${mcQqqCrashMdd.toFixed(1)}% for QQQ.`
                 : ""}
+              {isL1 && l1Mc ? ` Beat Big Eight 50/50 in ${l1Mc.crash_beat_5050_pct.toFixed(0)}% of crash paths.` : ""}
             </p>
           </Card>
         </div>
@@ -1096,9 +1097,7 @@ export function QqqAlphaDashboardClient({ data }: { data: QqqAlphaDashboardState
             },
             {
               t: "Trade only past the deadband",
-              d: is5050
-                ? `Rebalance at the next open only if the trend light flips OR equity target shifts by 8+ points. Expect about ${tradesPerYear.toFixed(1)} trades a year.`
-                : `Rebalance at the next open only if equity target shifts by 10+ points. Expect about ${tradesPerYear.toFixed(1)} trades a year.`,
+              d: `Rebalance at the next open only if the trend state flips OR equity target shifts by 8+ points. Expect about ${tradesPerYear.toFixed(1)} trades a year.`,
             },
             {
               t: "Refresh Top 8 quarterly",

@@ -20,10 +20,17 @@ export interface QqqAlphaLive {
   lineup_quarter?: string;
   qqq_close?: number;
   qqq_realised_vol_pct: number;
+  ema_rec_fast?: number;
   ema_fast?: number;
   ema_slow?: number;
   flip_to_bull_ema_fast?: number;
   flip_to_bear_ema_fast?: number;
+  flip_to_bear_ema50?: number;
+  rec_enter_ema20?: number;
+  rec_fail_ema20?: number;
+  graduate_ema50?: number;
+  state_code?: number;
+  state_label?: string;
   primary_state?: number;
   secondary_state?: number;
   regime_4bucket?: string;
@@ -72,14 +79,18 @@ export interface QqqAlphaYearlyPoint {
 export interface QqqAlphaCurvePoint {
   date: string;
   big8_5050: number;
+  big8_l1: number;
   big8_weather: number;
   voltarget_qqq: number;
   qqq: number;
   big8_5050_dd: number;
+  big8_l1_dd: number;
   big8_weather_dd: number;
   qqq_dd: number;
   exposure_5050: number;
+  exposure_l1: number;
   regime_5050: string;
+  state_l1: string;
   qqq_vol_pct: number;
 }
 
@@ -136,6 +147,25 @@ export interface QqqAlphaMonteCarlo {
   };
 }
 
+export interface QqqAlphaL1Mc {
+  end_p5: number;
+  end_p50: number;
+  end_p90: number;
+  med_cagr: number;
+  med_mdd: number;
+  med_cal: number;
+  p_gt_5050_cagr: number;
+  p_gt_5050_cal: number;
+  p_gt_qqq_cal: number;
+  crash_med_mdd: number;
+  qqq_crash_med_mdd: number;
+  crash_beat_5050_pct: number;
+  rolling_10y_beat_qqq_pct: number;
+  q27y?: { cagr: number; mdd: number; sh: number; cal: number; uw_mo: number };
+  grid_beat_5050?: number;
+  grid_total?: number;
+}
+
 export interface QqqAlphaStrategy {
   id: string;
   folder: string;
@@ -149,11 +179,13 @@ export interface QqqAlphaStrategy {
   metrics: QqqAlphaMetrics;
   calendar_years_beating_qqq?: number;
   calendar_years_beating_weather?: number;
+  calendar_years_beating_5050?: number;
   n_calendar_years?: number;
   periods: QqqAlphaPeriodRow[];
   calendar_years: QqqAlphaYearlyPoint[];
   live: QqqAlphaLive;
   monte_carlo?: QqqAlphaMonteCarlo;
+  l1_mc?: QqqAlphaL1Mc;
 }
 
 export interface QqqAlphaDashboardState {

@@ -43,7 +43,7 @@ export const DCA_SCHEDULES: DcaScheduleDef[] = [
   { key: "m6", label: "6 months", unit: "months", step: 6, perYear: 2, phrase: "every 6 months" },
 ];
 
-export type CurveKey = "big8_5050" | "big8_weather";
+export type CurveKey = "big8_5050" | "big8_l1";
 
 function parseUtcDays(isoDate: string): number {
   const [y, m, d] = isoDate.split("-").map(Number);
