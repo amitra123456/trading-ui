@@ -98,7 +98,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
         </div>
 
         <div className="flex items-center gap-4">
-          <div className={`${pathname === "/umbl-rs" ? "hidden" : "hidden lg:flex"} items-center gap-2 text-xs`}>
+          <div className={`${pathname === "/umbl-rs" || pathname === "/ira" ? "hidden" : "hidden lg:flex"} items-center gap-2 text-xs`}>
             <span
               className="inline-block h-2 w-2 rounded-full animate-pulse"
               style={{ backgroundColor: freshness.dotColor }}
