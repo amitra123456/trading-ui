@@ -50,6 +50,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
     { href: "/cc-scanner", label: "CC-Scanner" },
     { href: "/wheel", label: "Wheel" },
     { href: "/ira", label: "IRA Plan" },
+    { href: "/qqq-alpha", label: "QQQ Alpha" },
     { href: "/umbl-rs", label: "UMBL-RS" },
   ];
 
@@ -98,7 +99,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
         </div>
 
         <div className="flex items-center gap-4">
-          <div className={`${pathname === "/umbl-rs" || pathname === "/ira" ? "hidden" : "hidden lg:flex"} items-center gap-2 text-xs`}>
+          <div className={`${pathname === "/umbl-rs" || pathname === "/ira" || pathname === "/qqq-alpha" ? "hidden" : "hidden lg:flex"} items-center gap-2 text-xs`}>
             <span
               className="inline-block h-2 w-2 rounded-full animate-pulse"
               style={{ backgroundColor: freshness.dotColor }}
