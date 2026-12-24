@@ -1,25 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle } from "lucide-react";
 import type { IraDashboardState, IraStrategy } from "@/lib/ira-data";
 import {
-  dollarCostAverage,
+  investSim,
   fmtMoney,
   fmtSigned,
   longestUnderwater,
@@ -32,7 +18,16 @@ import {
 
 const ADVISOR_FEE_PCT = 1.17;
 const PRESET_AMOUNTS = [10_000, 50_000, 100_000, 500_000];
-const DCA_AMOUNTS = [250, 500, 1000];
+const DCA_AMOUNTS = [250, 500, 1000, 2000];
+type RangeKey = "max" | "2006" | "10" | "5" | "3" | "1";
+const RANGES: { value: RangeKey; label: string }[] = [
+  { value: "max", label: "Max" },
+  { value: "2006", label: "From 2006" },
+  { value: "10", label: "10Y" },
+  { value: "5", label: "5Y" },
+  { value: "3", label: "3Y" },
+  { value: "1", label: "1Y" },
+];
 const DCA_SCHEDULES: { every: number; label: string }[] = [
   { every: 1, label: "Every month" },
   { every: 2, label: "Every 2 months" },
@@ -164,12 +159,12 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const [selectedId, setSelectedId] = useState<string>(plans[0]?.id || "awc-7-rp");
   const [capital, setCapital] = useState<number>(100_000);
   const [capitalInput, setCapitalInput] = useState<string>("100,000");
-  const [horizon, setHorizon] = useState<"2000" | "2006">("2000");
-  const [chartTab, setChartTab] = useState<"growth" | "drawdown" | "yearly">("growth");
-  const [logScale, setLogScale] = useState(false);
-  const [showZeroAllocs, setShowZeroAllocs] = useState(false);
+  const [range, setRange] = useState<RangeKey>("max");
+  const [recurring, setRecurring] = useState<"none" | "add">("none");
   const [dcaAmount, setDcaAmount] = useState<number>(500);
+  const [dcaInput, setDcaInput] = useState<string>("500");
   const [dcaEvery, setDcaEvery] = useState<number>(1);
+  const [showZeroAllocs, setShowZeroAllocs] = useState(false);
   // Clock-dependent text is filled in after mount so server and browser never disagree.
   const [clock, setClock] = useState<{ daysOld: number; nextCheck: string } | null>(null);
 
@@ -184,17 +179,25 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   );
   const names = plain(strategy);
 
-  const metrics = horizon === "2000" ? strategy.metrics_2000 : strategy.metrics_2006;
-  const spyBench = horizon === "2000" ? data.benchmarks.spy_2000 : data.benchmarks.spy_2006;
-  const curve = horizon === "2000" ? strategy.curve_2000 : strategy.curve_2006;
+  // The window: the feed's own 2000 and 2006 runs, or the last N years cut from the 2000 run.
+  const curve = useMemo(() => {
+    if (range === "2006") return strategy.curve_2006;
+    if (range === "max") return strategy.curve_2000;
+    const months = 12 * Number(range);
+    return strategy.curve_2000.slice(Math.max(0, strategy.curve_2000.length - 1 - months));
+  }, [strategy, range]);
   const firstPt = curve[0];
   const lastPt = curve[curve.length - 1];
-  const startYear = firstPt?.date.slice(0, 4) || horizon;
+  const startYear = firstPt?.date.slice(0, 4) || "2000";
+  // Daily-based figures exist only for the two full runs; shorter windows use month-end values.
+  const feedMetrics = range === "max" ? strategy.metrics_2000 : range === "2006" ? strategy.metrics_2006 : null;
+  const feedSpy = range === "max" ? data.benchmarks.spy_2000 : range === "2006" ? data.benchmarks.spy_2006 : null;
+  const tradesPerYear = (range === "2006" ? strategy.metrics_2006 : strategy.metrics_2000).trades_per_year ?? 5;
 
   const yearly = useMemo(() => {
-    if (horizon === "2000") return strategy.yearly_returns;
-    return strategy.yearly_returns.filter((y) => parseInt(y.year.replace("*", ""), 10) >= 2006);
-  }, [strategy, horizon]);
+    const from = Number(startYear) + (firstPt && firstPt.date.slice(5, 7) !== "01" && range !== "max" ? 1 : 0);
+    return strategy.yearly_returns.filter((y) => parseInt(y.year.replace("*", ""), 10) >= from);
+  }, [strategy, startYear, firstPt, range]);
 
   const stats = useMemo(() => {
     return {
@@ -207,18 +210,10 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
     };
   }, [curve, yearly]);
 
-  const dca = useMemo(() => dollarCostAverage(curve, dcaAmount, dcaEvery), [curve, dcaAmount, dcaEvery]);
-
-  const chartData = useMemo(
-    () =>
-      curve.map((pt) => ({
-        date: pt.date,
-        strategy: Math.round(pt.strategy_mult * capital),
-        spy: Math.round(pt.spy_mult * capital),
-        strategy_dd: pt.strategy_dd,
-        spy_dd: pt.spy_dd,
-      })),
-    [curve, capital],
+  const adding = recurring === "add" && dcaAmount > 0;
+  const sim = useMemo(
+    () => investSim(curve, capital, adding ? dcaAmount : 0, dcaEvery),
+    [curve, capital, adding, dcaAmount, dcaEvery],
   );
 
   const allocations = strategy.live.allocations;
@@ -229,22 +224,33 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const stockPct = Math.round(activeAllocs.filter((a) => isStock(a.role)).reduce((s, a) => s + a.weight_pct, 0));
   const safePct = Math.max(0, 100 - stockPct);
 
-  const annualFeeDiy = (capital * strategy.live.weighted_er_pct) / 100;
-  const annualFeeAdvisor = (capital * ADVISOR_FEE_PCT) / 100;
 
   const light = LIGHTS[strategy.live.regime] || LIGHTS.YELLOW;
   const isRp = strategy.id.endsWith("-rp");
-  const planEnd = (lastPt?.strategy_mult || 1) * capital;
-  const spyEnd = (lastPt?.spy_mult || 1) * capital;
-  const planDrop = Math.abs(metrics.max_dd_pct);
-  const spyDrop = Math.abs(spyBench.max_dd_pct);
+  const planEnd = sim?.plan.end ?? 0;
+  const spyEnd = sim?.spy.end ?? 0;
+  // Without deposits the two full runs show the feed's daily-based growth and drop; otherwise month-end.
+  const planReturn = !adding && feedMetrics ? feedMetrics.cagr_pct : sim?.plan.returnPct ?? 0;
+  const spyReturn = !adding && feedSpy ? feedSpy.cagr_pct : sim?.spy.returnPct ?? 0;
+  const planDrop = feedMetrics ? Math.abs(feedMetrics.max_dd_pct) : Math.abs(sim?.plan.dropPct ?? 0);
+  const spyDrop = feedSpy ? Math.abs(feedSpy.max_dd_pct) : Math.abs(sim?.spy.dropPct ?? 0);
+  const yearsAhead = yearly.filter((y) => y.alpha > 0).length;
+  const everyWord = dcaEvery === 1 ? "a month" : `every ${dcaEvery} months`;
+  const holdBase = capital > 0 ? capital : 100_000;
+  const annualFeeDiy = (holdBase * strategy.live.weighted_er_pct) / 100;
+  const annualFeeAdvisor = (holdBase * ADVISOR_FEE_PCT) / 100;
   const stale = clock !== null && clock.daysOld >= 2;
   const spyVs200 = data.market.spy_vs_sma200_pct;
 
   const handleCapitalChange = (val: string) => {
     setCapitalInput(val);
     const cleaned = Number(val.replace(/[^0-9.]/g, ""));
-    if (!Number.isNaN(cleaned) && cleaned >= 1_000 && cleaned <= 100_000_000) setCapital(cleaned);
+    if (!Number.isNaN(cleaned) && cleaned >= 0 && cleaned <= 100_000_000) setCapital(cleaned);
+  };
+  const handleDcaChange = (val: string) => {
+    setDcaInput(val);
+    const cleaned = Number(val.replace(/[^0-9.]/g, ""));
+    if (!Number.isNaN(cleaned) && cleaned >= 0 && cleaned <= 1_000_000) setDcaAmount(cleaned);
   };
 
   const playbook: { key: "GREEN" | "YELLOW" | "RED"; hold: string; when: string }[] = [
@@ -270,138 +276,272 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
 
   return (
     <div className="space-y-7 pb-12">
-      {/* Promise: two numbers against the S&P 500 */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="flex flex-col justify-center gap-4 lg:col-span-6">
-          <p className="text-[13px] font-semibold uppercase tracking-widest text-desk-accent">All-Weather IRA Plan</p>
-          <h1 className="text-3xl font-bold leading-[1.1] tracking-tight text-desk-text sm:text-[44px]">
-            Grow with the S&amp;P 500. Fall about half as far.
-          </h1>
-          <p className="max-w-xl text-base leading-relaxed text-desk-secondary sm:text-[17px]">
-            {strategy.etf_count} low-cost index funds, checked once a month. A traffic light tells you how much to keep in
-            stocks and how much in safe assets.
+      {/* The tool: one chart on the left, the selector on the right */}
+      <section className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <div className="min-w-0 space-y-3.5 lg:col-span-8">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+              <span className="font-semibold uppercase tracking-widest text-desk-accent">All-Weather IRA Plan</span>
+              <span className="rounded-full border border-amber-500/60 px-3 py-0.5 font-semibold text-amber-300">
+                Simulated history, not live results
+              </span>
+            </div>
+            <h1 className="mt-2 text-2xl font-bold leading-tight tracking-tight text-desk-text sm:text-[34px]">
+              {adding ? `${fmtUsd(capital)} + ${fmtUsd(dcaAmount)} ${everyWord}` : `Growth of ${fmtUsd(capital)}`}{" "}
+              <span className="text-desk-secondary">→</span> <span style={{ color: PLAN }}>{fmtMoney(planEnd)}</span>
+            </h1>
+            <p className="mt-2 text-sm text-desk-secondary">
+              {firstPt ? monthLabel(firstPt.date) : ""} to {lastPt ? monthLabel(lastPt.date) : ""} · {names.name}{" "}
+              <span className="font-mono">{strategy.name}</span> · the S&amp;P 500 ends at {fmtMoney(spyEnd)}
+            </p>
+          </div>
+          <Toggle label="Dates" value={range} onChange={setRange} options={RANGES} />
+          <div className="rounded-card border border-desk-border bg-desk-card p-3 sm:p-4">
+            <div className="h-[300px] w-full sm:h-[400px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={sim?.series ?? []} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: AXIS, fontSize: 12 }}
+                    minTickGap={48}
+                    tickFormatter={(v) => (curve.length <= 61 ? monthLabel(String(v)) : String(v).slice(0, 4))}
+                  />
+                  <YAxis domain={[0, "auto"]} tick={{ fill: AXIS, fontSize: 12 }} tickFormatter={(v) => fmtMoney(Number(v))} width={64} />
+                  <Tooltip contentStyle={TOOLTIP} formatter={(v: unknown) => fmtUsd(Number(v))} labelFormatter={(l) => monthLabel(String(l))} />
+                  <Line type="monotone" dataKey="invested" name="Money you put in" stroke={AXIS} strokeWidth={1.5} strokeDasharray="5 4" dot={false} />
+                  <Line type="monotone" dataKey="spy" name="S&P 500" stroke={SPY} strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="plan" name={names.name} stroke={PLAN} strokeWidth={2.5} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 text-sm">
+            {[
+              { c: PLAN, l: names.name, v: fmtMoney(planEnd), dash: false },
+              { c: SPY, l: "S&P 500", v: fmtMoney(spyEnd), dash: false },
+              { c: AXIS, l: "Money you put in", v: fmtUsd(sim?.invested ?? capital), dash: true },
+            ].map((x) => (
+              <span key={x.l} className="inline-flex items-center gap-2 rounded-control border border-desk-border bg-desk-card px-3 py-2 text-desk-text">
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-4"
+                  style={x.dash ? { borderTop: `2px dashed ${x.c}` } : { height: 3, backgroundColor: x.c }}
+                />
+                {x.l} <strong className="font-mono tabular-nums">{x.v}</strong>
+              </span>
+            ))}
+          </div>
+          <p className="text-[13px] leading-relaxed text-desk-secondary">
+            {strategy.etf_count} low-cost index funds, checked once a month; a traffic light sets how much sits in stocks. Month-end
+            data with trading costs. Earlier years use index stand-ins for funds that did not exist yet. Simulated results are
+            not a promise of future returns.
           </p>
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-            <span className="rounded-full border border-amber-500/60 px-3 py-1 font-semibold text-amber-300">
-              Simulated history, not live results
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
-                stale ? "border-amber-500/60 text-amber-300" : "border-desk-border text-desk-secondary"
-              }`}
-            >
+        </div>
+
+        <aside className="space-y-5 rounded-card border border-desk-border bg-desk-card p-4 sm:p-6 lg:col-span-4">
+          <div>
+            <h2 className="text-xl font-bold text-desk-text">Try your own numbers</h2>
+            <p className={`mt-1 inline-flex items-center gap-1.5 text-[13px] ${stale ? "text-amber-300" : "text-desk-secondary"}`}>
               {stale && <AlertTriangle className="h-3.5 w-3.5" />}
               Data as of {data.as_of_date}
               {clock && clock.daysOld >= 2 && <strong>· {clock.daysOld} trading days old</strong>}
-            </span>
+            </p>
           </div>
-        </div>
-
-        <Card className="space-y-3.5 lg:col-span-3">
-          <div className="text-[13px] text-desk-secondary">Growth per year since {startYear}</div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-mono text-4xl font-bold tabular-nums sm:text-[44px]" style={{ color: PLAN }}>
-              {metrics.cagr_pct.toFixed(2)}%
-            </span>
-            <span className="text-[13px] text-desk-secondary">{names.name}</span>
-          </div>
-          <div className="h-3 rounded-full bg-desk-bg">
-            <div className="h-3 rounded-full" style={{ width: "100%", backgroundColor: PLAN }} />
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-mono text-2xl font-bold tabular-nums" style={{ color: SPY }}>
-              {spyBench.cagr_pct.toFixed(2)}%
-            </span>
-            <span className="text-[13px] text-desk-secondary">S&amp;P 500</span>
-          </div>
-          <div className="h-3 rounded-full bg-desk-bg">
-            <div
-              className="h-3 rounded-full"
-              style={{ width: `${Math.min(100, (spyBench.cagr_pct / metrics.cagr_pct) * 100)}%`, backgroundColor: SPY }}
-            />
-          </div>
-          <p className="text-[13px] text-desk-secondary">
-            {fmtUsd(capital)} became {fmtMoney(planEnd)}, against {fmtMoney(spyEnd)} in the S&amp;P 500.
-          </p>
-        </Card>
-
-        <Card className="space-y-3.5 lg:col-span-3">
-          <div className="text-[13px] text-desk-secondary">Worst drop from a high</div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-mono text-4xl font-bold tabular-nums sm:text-[44px]" style={{ color: PLAN }}>
-              −{planDrop.toFixed(1)}%
-            </span>
-            <span className="text-[13px] text-desk-secondary">{names.name}</span>
-          </div>
-          <div className="h-3 rounded-full bg-desk-bg">
-            <div className="h-3 rounded-full" style={{ width: `${Math.min(100, (planDrop / spyDrop) * 100)}%`, backgroundColor: PLAN }} />
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-mono text-2xl font-bold tabular-nums" style={{ color: SPY }}>
-              −{spyDrop.toFixed(1)}%
-            </span>
-            <span className="text-[13px] text-desk-secondary">S&amp;P 500</span>
-          </div>
-          <div className="h-3 rounded-full bg-desk-bg">
-            <div className="h-3 rounded-full" style={{ width: "100%", backgroundColor: SPY }} />
-          </div>
-          <p className="text-[13px] text-desk-secondary">
-            On {fmtUsd(capital)}, that is a {fmtUsd((capital * planDrop) / 100)} dip instead of {fmtUsd((capital * spyDrop) / 100)}.
-          </p>
-        </Card>
-      </section>
-
-      {/* Plan picker: every number on the page follows the selection */}
-      <section className="space-y-3">
-        <p className="text-sm text-desk-secondary">
-          {plans.length} versions of the plan. Pick one and every number on this page follows. Not sure? Start with the
-          first.
-        </p>
-        <div className={`grid grid-cols-2 gap-3 ${plans.length > 2 ? "xl:grid-cols-4" : ""}`}>
-          {plans.map((s) => {
-            const active = s.id === strategy.id;
-            const m = horizon === "2000" ? s.metrics_2000 : s.metrics_2006;
-            const n = plain(s);
-            return (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSelectedId(s.id)}
-                className={`flex flex-col gap-2.5 rounded-card border-2 p-3 text-left transition-colors sm:p-4 ${
-                  active ? "border-desk-accent bg-desk-raised" : "border-desk-border bg-desk-card hover:bg-desk-raised/60"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[15px] font-bold leading-tight text-desk-text sm:text-[17px]">{n.name}</div>
-                    <div className="mt-0.5 font-mono text-[13px] text-desk-secondary">{s.name}</div>
-                  </div>
-                  {active && (
-                    <span className="hidden rounded-full bg-desk-accent px-2.5 py-0.5 text-xs font-bold text-slate-950 sm:inline">Selected</span>
-                  )}
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { v: fmtMoney(planEnd), l: "Ending value", c: PLAN },
+              { v: fmtSigned(planReturn), l: "A year" },
+              { v: `−${planDrop.toFixed(1)}%`, l: "Deepest drop" },
+            ].map((x) => (
+              <div key={x.l} className="rounded-control bg-desk-bg px-2.5 py-3">
+                <div className="font-mono text-lg font-bold tabular-nums text-desk-text" style={x.c ? { color: x.c } : undefined}>
+                  {x.v}
                 </div>
-                <p className="hidden min-h-[40px] text-sm leading-snug text-desk-secondary sm:block">{n.best}</p>
-                <div className="mt-auto flex gap-4 border-t border-desk-border pt-2.5">
-                  {[
-                    { v: `${m.cagr_pct.toFixed(2)}%`, l: "growth / yr", c: PLAN },
-                    { v: `−${Math.abs(m.max_dd_pct).toFixed(1)}%`, l: "worst drop" },
-                    { v: String(s.etf_count), l: "funds" },
-                    { v: (m.trades_per_year ?? 5).toFixed(1), l: "trades / yr" },
-                  ].map((x, i) => (
-                    <div key={x.l} className={i > 1 ? "hidden sm:block" : ""}>
-                      <div className="font-mono text-base font-bold tabular-nums text-desk-text" style={x.c ? { color: x.c } : undefined}>
-                        {x.v}
-                      </div>
-                      <div className="text-xs text-desk-secondary">{x.l}</div>
-                    </div>
+                <div className="mt-0.5 text-xs text-desk-secondary">{x.l}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-desk-secondary">Plan</div>
+            <div className="grid grid-cols-2 gap-2">
+              {plans.map((s) => {
+                const active = s.id === strategy.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedId(s.id)}
+                    className={`min-h-[56px] rounded-control border-2 px-3 py-2 text-left transition-colors ${
+                      active ? "border-desk-accent bg-desk-raised" : "border-desk-border hover:bg-desk-raised/60"
+                    }`}
+                  >
+                    <span className="block text-[15px] font-bold text-desk-text">{plain(s).name}</span>
+                    <span className="block font-mono text-xs text-desk-secondary">{s.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[13px] text-desk-secondary">{names.best}</p>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="ira-initial" className="block text-xs font-semibold uppercase tracking-wider text-desk-secondary">
+              One-time investment
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-base text-desk-secondary">$</span>
+              <input
+                id="ira-initial"
+                type="text"
+                inputMode="numeric"
+                value={capitalInput}
+                onChange={(e) => handleCapitalChange(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-desk-borderStrong bg-desk-bg pl-7 pr-3 font-mono text-base font-semibold text-desk-text focus:border-desk-accent focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[0, ...PRESET_AMOUNTS].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  aria-pressed={capital === amt}
+                  onClick={() => {
+                    setCapital(amt);
+                    setCapitalInput(amt.toLocaleString("en-US"));
+                  }}
+                  className={`min-h-[40px] rounded-control border px-3 font-mono text-sm transition-colors ${
+                    capital === amt
+                      ? "border-desk-accent bg-desk-raised font-semibold text-desk-text"
+                      : "border-desk-borderStrong text-desk-secondary hover:text-desk-text"
+                  }`}
+                >
+                  {amt === 0 ? "$0" : fmtMoney(amt)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-desk-secondary">Recurring investment</div>
+            <Toggle
+              label=""
+              value={recurring}
+              onChange={setRecurring}
+              options={[
+                { value: "none", label: "Nothing" },
+                { value: "add", label: "Add regularly" },
+              ]}
+            />
+            {recurring === "add" && (
+              <div className="space-y-2">
+                <label htmlFor="ira-recurring" className="block text-[13px] text-desk-secondary">
+                  Amount each time
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-base text-desk-secondary">$</span>
+                  <input
+                    id="ira-recurring"
+                    type="text"
+                    inputMode="numeric"
+                    value={dcaInput}
+                    onChange={(e) => handleDcaChange(e.target.value)}
+                    className="min-h-[44px] w-full rounded-control border border-desk-borderStrong bg-desk-bg pl-7 pr-3 font-mono text-base font-semibold text-desk-text focus:border-desk-accent focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {DCA_AMOUNTS.map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      aria-pressed={dcaAmount === amt}
+                      onClick={() => {
+                        setDcaAmount(amt);
+                        setDcaInput(amt.toLocaleString("en-US"));
+                      }}
+                      className={`min-h-[40px] rounded-control border px-3 font-mono text-sm transition-colors ${
+                        dcaAmount === amt
+                          ? "border-desk-accent bg-desk-raised font-semibold text-desk-text"
+                          : "border-desk-borderStrong text-desk-secondary hover:text-desk-text"
+                      }`}
+                    >
+                      ${amt.toLocaleString("en-US")}
+                    </button>
                   ))}
                 </div>
-              </button>
-            );
-          })}
-        </div>
+                <Toggle
+                  label="How often"
+                  value={dcaEvery}
+                  onChange={setDcaEvery}
+                  options={DCA_SCHEDULES.map((s) => ({ value: s.every, label: s.label }))}
+                />
+                <p className="text-xs text-desk-secondary">
+                  Deposits go in at month-end prices, so a two-week schedule is not offered.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-desk-secondary">Compare with</div>
+            <span className="inline-flex min-h-[40px] items-center rounded-control border bg-desk-raised px-3 text-sm text-desk-text" style={{ borderColor: SPY }}>
+              S&amp;P 500
+            </span>
+            <p className="text-xs text-desk-secondary">The S&amp;P 500 receives the same deposits on the same dates.</p>
+          </div>
+        </aside>
       </section>
+
+      {/* Result tiles */}
+      {sim && (
+        <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+          {[
+            { v: fmtUsd(capital), l: "Starting value" },
+            { v: fmtUsd(sim.invested - capital), l: adding ? `Total added in ${sim.deposits} deposits` : "Total added" },
+            { v: fmtMoney(Math.max(0, planEnd - sim.invested)), l: "Total growth", c: PLAN },
+          ].map((x) => (
+            <div key={x.l} className="rounded-card border border-desk-border bg-desk-card p-4">
+              <div className="font-mono text-xl font-bold tabular-nums text-desk-text sm:text-[22px]" style={x.c ? { color: x.c } : undefined}>
+                {x.v}
+              </div>
+              <div className="mt-1 text-[13px] text-desk-secondary">{x.l}</div>
+            </div>
+          ))}
+          {[
+            {
+              a: fmtSigned(planReturn),
+              b: fmtSigned(spyReturn),
+              l: adding ? "Return a year on your money, plan vs S&P 500" : "Growth a year, plan vs S&P 500",
+            },
+            {
+              a: `−${planDrop.toFixed(1)}%`,
+              b: `−${spyDrop.toFixed(1)}%`,
+              l: feedMetrics ? "Deepest drop from a high, plan vs S&P 500" : "Deepest month-end drop, plan vs S&P 500",
+            },
+            {
+              a: sim.plan.lowPct === null ? "—" : fmtSigned(sim.plan.lowPct, 0),
+              b: sim.spy.lowPct === null ? "—" : fmtSigned(sim.spy.lowPct, 0),
+              l: "Lowest point against money put in, after year one",
+            },
+          ].map((x) => (
+            <div key={x.l} className="rounded-card border border-desk-border bg-desk-card p-4">
+              <div className="font-mono text-xl font-bold tabular-nums sm:text-[22px]">
+                <span style={{ color: PLAN }}>{x.a}</span> <span className="text-sm font-normal text-desk-secondary">vs</span>{" "}
+                <span style={{ color: SPY }}>{x.b}</span>
+              </div>
+              <div className="mt-1 text-[13px] text-desk-secondary">{x.l}</div>
+            </div>
+          ))}
+          <div className="rounded-card border border-desk-border bg-desk-card p-4">
+            <div className="font-mono text-xl font-bold tabular-nums text-desk-text sm:text-[22px]">
+              {yearsAhead} of {yearly.length}
+            </div>
+            <div className="mt-1 text-[13px] text-desk-secondary">Calendar years ahead of the S&amp;P 500</div>
+          </div>
+        </section>
+      )}
 
       {/* This month's traffic light */}
       <section className={`grid grid-cols-1 gap-6 rounded-card border bg-desk-card p-4 sm:p-6 lg:grid-cols-2 ${light.border}`}>
@@ -465,43 +605,9 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
           <div>
             <h2 className="text-xl font-bold text-desk-text sm:text-[22px]">What to hold today</h2>
             <p className="mt-1 text-sm text-desk-secondary">
-              <strong className="text-desk-text">{names.name}</strong> <span className="font-mono">{strategy.name}</span> · enter your
-              balance to get dollar amounts and shares.
+              <strong className="text-desk-text">{names.name}</strong> <span className="font-mono">{strategy.name}</span> · dollar
+              amounts and shares for {fmtUsd(holdBase)}, the one-time investment above.
             </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="ira-balance" className="text-[13px] text-desk-secondary">
-              Your balance
-            </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-base text-desk-secondary">$</span>
-              <input
-                id="ira-balance"
-                type="text"
-                inputMode="numeric"
-                value={capitalInput}
-                onChange={(e) => handleCapitalChange(e.target.value)}
-                className="min-h-[44px] w-36 rounded-control border border-desk-borderStrong bg-desk-bg pl-7 pr-3 font-mono text-base font-semibold text-desk-text focus:border-desk-accent focus:outline-none"
-              />
-            </div>
-            {PRESET_AMOUNTS.map((amt) => (
-              <button
-                key={amt}
-                type="button"
-                aria-pressed={capital === amt}
-                onClick={() => {
-                  setCapital(amt);
-                  setCapitalInput(amt.toLocaleString("en-US"));
-                }}
-                className={`min-h-[44px] rounded-control border px-3.5 font-mono text-sm transition-colors ${
-                  capital === amt
-                    ? "border-desk-accent bg-desk-raised font-semibold text-desk-text"
-                    : "border-desk-borderStrong text-desk-secondary hover:text-desk-text"
-                }`}
-              >
-                {fmtMoney(amt)}
-              </button>
-            ))}
           </div>
         </div>
 
@@ -540,7 +646,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
             </thead>
             <tbody className="divide-y divide-desk-border">
               {shownAllocs.map((row) => {
-                const usd = (capital * row.weight_pct) / 100;
+                const usd = (holdBase * row.weight_pct) / 100;
                 return (
                   <tr key={row.ticker} className={row.weight_pct === 0 ? "opacity-50" : ""}>
                     <th scope="row" className="py-3 pr-3 font-mono font-bold text-desk-text">{row.ticker}</th>
@@ -560,7 +666,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
         </div>
         <div className="divide-y divide-desk-border sm:hidden">
           {shownAllocs.map((row) => {
-            const usd = (capital * row.weight_pct) / 100;
+            const usd = (holdBase * row.weight_pct) / 100;
             return (
               <div key={row.ticker} className={`flex justify-between gap-3 py-3 ${row.weight_pct === 0 ? "opacity-50" : ""}`}>
                 <div className="min-w-0">
@@ -582,7 +688,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
 
         <div className="space-y-1.5 text-sm text-desk-secondary">
           <p>
-            Fund fees total about {fmtUsd(annualFeeDiy)} a year on {fmtUsd(capital)}, against about {fmtUsd(annualFeeAdvisor)} for a
+            Fund fees total about {fmtUsd(annualFeeDiy)} a year on {fmtUsd(holdBase)}, against about {fmtUsd(annualFeeAdvisor)} for a
             typical {ADVISOR_FEE_PCT}% advisor account. Fractional shares shown; round down if your broker needs whole shares.
           </p>
           {idleAllocs.length > 0 && (
@@ -597,179 +703,15 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
         </div>
       </Card>
 
-      {/* Proof */}
+      {/* More proof, for the dates chosen above */}
       <section className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-2xl font-bold text-desk-text sm:text-[26px]">The proof, in simulated history</h2>
-            <p className="mt-1 text-sm text-desk-secondary">
-              Shown for {names.name} <span className="font-mono">{strategy.name}</span>. Month-end data with trading costs. Earlier
-              years use index stand-ins for funds that did not exist yet.
-            </p>
-          </div>
-          <Toggle
-            label="Start"
-            value={horizon}
-            onChange={setHorizon}
-            options={[
-              { value: "2000", label: "In 2000" },
-              { value: "2006", label: "In 2006" },
-            ]}
-          />
+        <div>
+          <h2 className="text-2xl font-bold text-desk-text sm:text-[26px]">More proof, in simulated history</h2>
+          <p className="mt-1 text-sm text-desk-secondary">
+            {names.name} <span className="font-mono">{strategy.name}</span>, {firstPt ? monthLabel(firstPt.date) : ""} to{" "}
+            {lastPt ? monthLabel(lastPt.date) : ""}. Change the plan or dates in the tool above.
+          </p>
         </div>
-
-        <Card className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Toggle
-              label="Chart"
-              value={chartTab}
-              onChange={setChartTab}
-              options={[
-                { value: "growth", label: `How ${fmtMoney(capital)} grew` },
-                { value: "drawdown", label: "Drops from a high" },
-                { value: "yearly", label: "Year by year" },
-              ]}
-            />
-            {chartTab === "growth" && (
-              <button
-                type="button"
-                aria-pressed={logScale}
-                onClick={() => setLogScale((v) => !v)}
-                title="A log scale makes equal percentage moves look equal"
-                className="min-h-[44px] rounded-control border border-desk-borderStrong px-3.5 text-sm text-desk-secondary hover:text-desk-text"
-              >
-                {logScale ? "Switch to dollar scale" : "Switch to percentage (log) scale"}
-              </button>
-            )}
-          </div>
-
-          <div className="h-[300px] w-full sm:h-[360px]">
-            {chartTab === "growth" && (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                  <CartesianGrid stroke={GRID} vertical={false} />
-                  <XAxis dataKey="date" tick={{ fill: AXIS, fontSize: 12 }} minTickGap={48} tickFormatter={(v) => String(v).slice(0, 4)} />
-                  <YAxis
-                    scale={logScale ? "log" : "auto"}
-                    domain={logScale ? ["auto", "auto"] : [0, "auto"]}
-                    tick={{ fill: AXIS, fontSize: 12 }}
-                    tickFormatter={(v) => fmtMoney(Number(v))}
-                    width={64}
-                  />
-                  <Tooltip contentStyle={TOOLTIP} formatter={(v: unknown) => fmtUsd(Number(v))} labelFormatter={(l) => monthLabel(String(l))} />
-                  <Legend wrapperStyle={{ fontSize: "13px" }} />
-                  <Line type="monotone" dataKey="spy" name={`S&P 500 · ${fmtMoney(spyEnd)}`} stroke={SPY} strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="strategy" name={`${names.name} · ${fmtMoney(planEnd)}`} stroke={PLAN} strokeWidth={2.5} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            )}
-            {chartTab === "drawdown" && (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                  <CartesianGrid stroke={GRID} vertical={false} />
-                  <XAxis dataKey="date" tick={{ fill: AXIS, fontSize: 12 }} minTickGap={48} tickFormatter={(v) => String(v).slice(0, 4)} />
-                  <YAxis domain={[-60, 0]} tick={{ fill: AXIS, fontSize: 12 }} tickFormatter={(v) => `${v}%`} width={48} />
-                  <Tooltip contentStyle={TOOLTIP} formatter={(v: unknown) => `${Number(v).toFixed(1)}%`} labelFormatter={(l) => monthLabel(String(l))} />
-                  <Legend wrapperStyle={{ fontSize: "13px" }} />
-                  <Area type="monotone" dataKey="spy_dd" name="S&P 500" stroke={SPY} fill={SPY} fillOpacity={0.18} />
-                  <Area type="monotone" dataKey="strategy_dd" name={names.name} stroke={PLAN} fill={PLAN} fillOpacity={0.3} />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-            {chartTab === "yearly" && (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={yearly} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke={GRID} vertical={false} />
-                  <XAxis dataKey="year" tick={{ fill: AXIS, fontSize: 11 }} interval="preserveStartEnd" minTickGap={12} />
-                  <YAxis tick={{ fill: AXIS, fontSize: 12 }} tickFormatter={(v) => `${v}%`} width={48} />
-                  <Tooltip contentStyle={TOOLTIP} formatter={(v: unknown) => fmtSigned(Number(v), 2)} />
-                  <Legend wrapperStyle={{ fontSize: "13px" }} />
-                  <ReferenceLine y={0} stroke={AXIS} />
-                  <Bar dataKey="strategy" name={names.name} fill={PLAN} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="spy" name="S&P 500" fill={SPY} radius={[3, 3, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-          {yearly.some((y) => y.year.includes("*")) && chartTab === "yearly" && (
-            <p className="text-[13px] text-desk-secondary">* Partial year.</p>
-          )}
-        </Card>
-
-        {/* Regular investing */}
-        {dca && (
-          <Card className="space-y-4">
-            <div>
-              <h3 className="text-lg font-semibold text-desk-text">If you invest a fixed amount on a schedule</h3>
-              <p className="mt-1 text-sm text-desk-secondary">
-                Same deposit every time since {monthLabel(firstPt.date)}, into {names.name} or into the S&amp;P 500.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-x-7 gap-y-3">
-              <Toggle
-                label="Each deposit"
-                value={dcaAmount}
-                onChange={setDcaAmount}
-                options={DCA_AMOUNTS.map((a) => ({ value: a, label: `$${a.toLocaleString("en-US")}` }))}
-              />
-              <Toggle
-                label="How often"
-                value={dcaEvery}
-                onChange={setDcaEvery}
-                options={DCA_SCHEDULES.map((s) => ({ value: s.every, label: s.label }))}
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="rounded-control bg-desk-bg p-4">
-                <div className="text-[13px] text-desk-secondary">You put in</div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-desk-text">{fmtUsd(dca.invested)}</div>
-                <div className="mt-1 text-[13px] text-desk-secondary">
-                  {dca.deposits} deposits of ${dcaAmount.toLocaleString("en-US")}
-                </div>
-              </div>
-              <div className="rounded-control bg-desk-bg p-4">
-                <div className="text-[13px] text-desk-secondary">Worth today in {names.name}</div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums" style={{ color: PLAN }}>{fmtMoney(dca.planValue)}</div>
-                <div className="mt-1 text-[13px] text-desk-secondary">{dca.planReturn.toFixed(1)}% a year</div>
-              </div>
-              <div className="rounded-control bg-desk-bg p-4">
-                <div className="text-[13px] text-desk-secondary">Worth today in the S&amp;P 500</div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums" style={{ color: SPY }}>{fmtMoney(dca.spyValue)}</div>
-                <div className="mt-1 text-[13px] text-desk-secondary">{dca.spyReturn.toFixed(1)}% a year</div>
-              </div>
-              <div className="rounded-control bg-desk-bg p-4">
-                <div className="text-[13px] text-desk-secondary">Lowest point against money put in</div>
-                <div className="mt-1 font-mono text-xl font-bold tabular-nums">
-                  <span style={{ color: PLAN }}>{fmtSigned(dca.planLow, 0)}</span>{" "}
-                  <span className="text-sm font-normal text-desk-secondary">vs</span>{" "}
-                  <span style={{ color: SPY }}>{fmtSigned(dca.spyLow, 0)}</span>
-                </div>
-                <div className="mt-1 text-[13px] text-desk-secondary">
-                  Plan in {monthLabel(dca.planLowAt)}, S&amp;P 500 in {monthLabel(dca.spyLowAt)}, after the first year
-                </div>
-              </div>
-            </div>
-            <div className="h-[260px] w-full sm:h-[300px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={dca.series} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                  <CartesianGrid stroke={GRID} vertical={false} />
-                  <XAxis dataKey="date" tick={{ fill: AXIS, fontSize: 12 }} minTickGap={48} tickFormatter={(v) => String(v).slice(0, 4)} />
-                  <YAxis tick={{ fill: AXIS, fontSize: 12 }} tickFormatter={(v) => fmtMoney(Number(v))} width={64} />
-                  <Tooltip contentStyle={TOOLTIP} formatter={(v: unknown) => fmtUsd(Number(v))} labelFormatter={(l) => monthLabel(String(l))} />
-                  <Legend wrapperStyle={{ fontSize: "13px" }} />
-                  <Line type="monotone" dataKey="invested" name="Money you put in" stroke={AXIS} strokeWidth={1.5} strokeDasharray="5 4" dot={false} />
-                  <Line type="monotone" dataKey="spy" name="S&P 500" stroke={SPY} strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="plan" name={names.name} stroke={PLAN} strokeWidth={2.5} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            <p className="text-sm text-desk-secondary">
-              Return per year counts each deposit from the month it went in. Deposits are placed at month-end prices, so a
-              two-week schedule is not shown; in this history, how often you invest moves the result far less than the amount
-              and sticking with it.
-            </p>
-          </Card>
-        )}
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
           <Card className="space-y-3 lg:col-span-3">
@@ -860,7 +802,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
           </Card>
 
           <Card className="space-y-3.5 lg:col-span-3">
-            <h3 className="text-lg font-semibold text-desk-text">What 20 years could look like for {fmtUsd(capital)}</h3>
+            <h3 className="text-lg font-semibold text-desk-text">What 20 years could look like for {fmtUsd(holdBase)}</h3>
             <div className="px-6 pb-8 pt-9">
             <div className="relative h-3 rounded-full bg-desk-bg">
               <div
@@ -869,13 +811,13 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
               />
               <div className="absolute top-[-5px] h-[22px] w-1 rounded-sm" style={{ left: `${(mc.p50_m / mcMax) * 100}%`, backgroundColor: PLAN }} />
               <span className="absolute top-5 -translate-x-1/2 font-mono text-sm text-desk-text" style={{ left: `${(mc.p5_m / mcMax) * 100}%` }}>
-                {fmtMoney(mc.p5_m * capital)}
+                {fmtMoney(mc.p5_m * holdBase)}
               </span>
               <span className="absolute top-[-30px] -translate-x-1/2 font-mono text-base font-bold" style={{ left: `${(mc.p50_m / mcMax) * 100}%`, color: PLAN }}>
-                {fmtMoney(mc.p50_m * capital)}
+                {fmtMoney(mc.p50_m * holdBase)}
               </span>
               <span className="absolute top-5 -translate-x-1/2 font-mono text-sm text-desk-text" style={{ left: `${(mc.p90_m / mcMax) * 100}%` }}>
-                {fmtMoney(mc.p90_m * capital)}
+                {fmtMoney(mc.p90_m * holdBase)}
               </span>
             </div>
             </div>
@@ -904,7 +846,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
             {
               t: "Trade only if it moved",
               d: `If the light is the same and your funds are within 5 points of the targets, do nothing. Expect about ${Math.round(
-                metrics.trades_per_year ?? 5,
+                tradesPerYear,
               )} trades a year.`,
             },
             {
