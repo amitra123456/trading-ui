@@ -23,7 +23,7 @@ function NextScanBox() {
   const slot = now ? nextScanSlot(now) : null;
   return (
     <div
-      className="flex min-h-[44px] flex-col justify-center rounded-control border border-desk-border bg-desk-card px-3.5 py-1.5 leading-tight"
+      className="hidden min-h-[44px] flex-col justify-center rounded-control sm:flex border border-desk-border bg-desk-card px-3.5 py-1.5 leading-tight"
       title="CSP-Scanner and CC-Scanner run automatically on NYSE trading days at 12:30 PM and 3:30 PM Eastern."
     >
       <span className="text-[11px] uppercase tracking-wider text-desk-tertiary">Next scan</span>
@@ -53,20 +53,8 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
     { href: "/umbl-rs", label: "UMBL-RS" },
   ];
 
-  return (
-    <header className="sticky top-0 z-50 border-b border-desk-border bg-desk-header/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-8">
-          <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight text-desk-text hover:text-desk-accent transition-colors">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6CB4FF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="m12 6 4 6h-8z" />
-              <path d="M12 18v-4" />
-            </svg>
-            <span className="text-base font-bold tracking-wider">Trading-UI</span>
-          </Link>
-
-          <nav className="flex items-center gap-1 sm:gap-2">
+  const nav = (
+    <nav aria-label="Strategies" className="flex items-center gap-1 sm:gap-2">
             {navLinks.map((link) => {
               const isActive = pathname === link.href;
               return (
@@ -75,7 +63,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
                   href={link.href}
                   // /admin is password-protected (see middleware.ts); prefetching it only produces 401s
                   prefetch={link.href === "/admin" ? false : undefined}
-                  className={`relative flex items-center gap-1.5 rounded-control px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`relative flex min-h-[44px] items-center gap-1.5 rounded-control px-3 text-sm font-medium transition-colors whitespace-nowrap ${
                     isActive
                       ? "bg-desk-raised text-desk-text"
                       : "text-desk-secondary hover:bg-desk-card hover:text-desk-text"
@@ -91,10 +79,26 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
               );
             })}
           </nav>
+  );
+
+  return (
+    <header className="sticky top-0 z-50 border-b border-desk-border bg-desk-header/90 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-3 sm:px-6 lg:px-8 xl:max-w-[1400px] 2xl:max-w-[1536px]">
+        <div className="flex min-w-0 items-center gap-8">
+          <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight text-desk-text hover:text-desk-accent transition-colors">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6CB4FF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="m12 6 4 6h-8z" />
+              <path d="M12 18v-4" />
+            </svg>
+            <span className="whitespace-nowrap text-base font-bold tracking-wider">Trading-UI</span>
+          </Link>
+
+          <div className="hidden md:block">{nav}</div>
         </div>
 
         <div className="flex items-center gap-4">
-          <div className="hidden lg:flex items-center gap-2 text-xs">
+          <div className={`${pathname === "/umbl-rs" ? "hidden" : "hidden lg:flex"} items-center gap-2 text-xs`}>
             <span
               className="inline-block h-2 w-2 rounded-full animate-pulse"
               style={{ backgroundColor: freshness.dotColor }}
@@ -107,6 +111,7 @@ export function Header({ asOfEt = "", itmCount = 0 }: HeaderProps) {
           <NextScanBox />
         </div>
       </div>
+      <div className="overflow-x-auto border-t border-desk-border px-3 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{nav}</div>
     </header>
   );
 }
