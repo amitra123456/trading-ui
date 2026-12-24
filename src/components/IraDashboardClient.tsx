@@ -18,7 +18,7 @@ import {
 
 const ADVISOR_FEE_PCT = 1.17;
 const PRESET_AMOUNTS = [10_000, 50_000, 100_000, 500_000];
-const DCA_AMOUNTS = [250, 500, 1000, 2000];
+const YEARLY_AMOUNTS = [3_000, 6_000, 12_000, 24_000];
 type RangeKey = "max" | "2006" | "10" | "5" | "3" | "1";
 const RANGES: { value: RangeKey; label: string }[] = [
   { value: "max", label: "Max" },
@@ -28,14 +28,19 @@ const RANGES: { value: RangeKey; label: string }[] = [
   { value: "3", label: "3Y" },
   { value: "1", label: "1Y" },
 ];
-type ScheduleKey = "w1" | "w2" | "m1" | "m2" | "m3";
-/** `step` is the gap between deposits in months; weekly schedules fall between the feed's month-ends. */
-const DCA_SCHEDULES: { key: ScheduleKey; label: string; step: number; phrase: string; estimated: boolean }[] = [
-  { key: "w1", label: "Every week", step: 12 / 52, phrase: "a week", estimated: true },
-  { key: "w2", label: "Every 2 weeks", step: 24 / 52, phrase: "every 2 weeks", estimated: true },
-  { key: "m1", label: "Every month", step: 1, phrase: "a month", estimated: false },
-  { key: "m2", label: "Every 2 months", step: 2, phrase: "every 2 months", estimated: false },
-  { key: "m3", label: "Every 3 months", step: 3, phrase: "every 3 months", estimated: false },
+type ScheduleKey = "w1" | "w2" | "m1" | "m2" | "m3" | "m4" | "m6";
+/**
+ * How the yearly contribution is split. `step` is the gap between deposits in months and `perYear`
+ * the number of deposits a year; weekly schedules fall between the feed's month-ends.
+ */
+const DCA_SCHEDULES: { key: ScheduleKey; label: string; step: number; perYear: number; phrase: string; estimated: boolean }[] = [
+  { key: "w1", label: "1 week", step: 12 / 52, perYear: 52, phrase: "every week", estimated: true },
+  { key: "w2", label: "2 weeks", step: 24 / 52, perYear: 26, phrase: "every 2 weeks", estimated: true },
+  { key: "m1", label: "1 month", step: 1, perYear: 12, phrase: "every month", estimated: false },
+  { key: "m2", label: "2 months", step: 2, perYear: 6, phrase: "every 2 months", estimated: false },
+  { key: "m3", label: "3 months", step: 3, perYear: 4, phrase: "every 3 months", estimated: false },
+  { key: "m4", label: "4 months", step: 4, perYear: 3, phrase: "every 4 months", estimated: false },
+  { key: "m6", label: "6 months", step: 6, perYear: 2, phrase: "every 6 months", estimated: false },
 ];
 
 // One color per series everywhere on the page; green, yellow and red are kept for the traffic light.
@@ -168,8 +173,9 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const [initialInput, setInitialInput] = useState<string>("100,000");
   const [range, setRange] = useState<RangeKey>("max");
   const [recurring, setRecurring] = useState<"none" | "add">("none");
-  const [dcaAmount, setDcaAmount] = useState<number>(500);
-  const [dcaInput, setDcaInput] = useState<string>("500");
+  // The recurring amount is entered per year and split across the chosen schedule.
+  const [dcaAmount, setDcaAmount] = useState<number>(6_000);
+  const [dcaInput, setDcaInput] = useState<string>("6,000");
   const [dcaEvery, setDcaEvery] = useState<ScheduleKey>("m1");
   const [showZeroAllocs, setShowZeroAllocs] = useState(false);
   // Clock-dependent text is filled in after mount so server and browser never disagree.
@@ -219,9 +225,11 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
 
   const schedule = DCA_SCHEDULES.find((s) => s.key === dcaEvery) || DCA_SCHEDULES[2];
   const adding = recurring === "add" && dcaAmount > 0;
+  const perDeposit = dcaAmount / schedule.perYear;
+  const perDepositText = fmtUsd(perDeposit, Number.isInteger(perDeposit) ? 0 : 2);
   const sim = useMemo(
-    () => investSim(curve, initial, adding ? dcaAmount : 0, schedule.step),
-    [curve, initial, adding, dcaAmount, schedule.step],
+    () => investSim(curve, initial, adding ? perDeposit : 0, schedule.step),
+    [curve, initial, adding, perDeposit, schedule.step],
   );
 
   const allocations = strategy.live.allocations;
@@ -243,7 +251,6 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   const planDrop = feedMetrics ? Math.abs(feedMetrics.max_dd_pct) : Math.abs(sim?.plan.dropPct ?? 0);
   const spyDrop = feedSpy ? Math.abs(feedSpy.max_dd_pct) : Math.abs(sim?.spy.dropPct ?? 0);
   const yearsAhead = yearly.filter((y) => y.alpha > 0).length;
-  const everyWord = schedule.phrase;
   // Headline promise: always the full history from 2000, at the hold-list balance.
   const heroM = strategy.metrics_2000;
   const heroSpy = data.benchmarks.spy_2000;
@@ -638,12 +645,13 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
           <div className="min-w-0 space-y-3.5 lg:col-span-8">
             <div>
               <h3 className="text-2xl font-bold leading-tight tracking-tight text-desk-text sm:text-[30px]">
-                {adding ? `${fmtUsd(initial)} + ${fmtUsd(dcaAmount)} ${everyWord}` : `Growth of ${fmtUsd(initial)}`}{" "}
+                {adding ? `${fmtUsd(initial)} + ${fmtUsd(dcaAmount)} a year` : `Growth of ${fmtUsd(initial)}`}{" "}
                 <span className="text-desk-secondary">→</span> <span style={{ color: PLAN }}>{fmtMoney(planEnd)}</span>
               </h3>
               <p className="mt-2 text-sm text-desk-secondary">
                 {firstPt ? monthLabel(firstPt.date) : ""} to {lastPt ? monthLabel(lastPt.date) : ""} · {names.name}{" "}
                 <span className="font-mono">{strategy.name}</span> · the S&amp;P 500 ends at {fmtMoney(spyEnd)}
+                {adding ? ` · paid as ${perDepositText} ${schedule.phrase}` : ""}
               </p>
             </div>
             <Toggle label="Dates" value={range} onChange={setRange} options={RANGES} />
@@ -776,20 +784,20 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
             </div>
 
             <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-desk-secondary">Recurring investment</div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-desk-secondary">Yearly contribution</div>
               <Toggle
                 label=""
                 value={recurring}
                 onChange={setRecurring}
                 options={[
                   { value: "none", label: "Nothing" },
-                  { value: "add", label: "Add regularly" },
+                  { value: "add", label: "Add every year" },
                 ]}
               />
               {recurring === "add" && (
                 <div className="space-y-2">
                   <label htmlFor="ira-recurring" className="block text-[13px] text-desk-secondary">
-                    Amount each time
+                    Amount a year
                   </label>
                   <div className="relative">
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-base text-desk-secondary">$</span>
@@ -803,7 +811,7 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                     />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {DCA_AMOUNTS.map((amt) => (
+                    {YEARLY_AMOUNTS.map((amt) => (
                       <button
                         key={amt}
                         type="button"
@@ -823,11 +831,15 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
                     ))}
                   </div>
                   <Toggle
-                    label="How often"
+                    label="Deposit every"
                     value={dcaEvery}
                     onChange={setDcaEvery}
                     options={DCA_SCHEDULES.map((s) => ({ value: s.key, label: s.label }))}
                   />
+                  <p className="text-[13px] leading-relaxed text-desk-text">
+                    {fmtUsd(dcaAmount)} a year = <strong className="font-mono">{perDepositText}</strong> {schedule.phrase} ({schedule.perYear} deposits a
+                    year).
+                  </p>
                   <p className="text-xs leading-relaxed text-desk-secondary">
                     {schedule.estimated
                       ? "Weekly and 2-week results are estimates: the data is month-end, so prices between month-ends are filled in on a smooth path."
