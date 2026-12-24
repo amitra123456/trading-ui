@@ -156,7 +156,12 @@ function Card({ children, className = "" }: { children: React.ReactNode; classNa
 }
 
 export function IraDashboardClient({ data }: { data: IraDashboardState }) {
-  const [selectedId, setSelectedId] = useState<string>(data.strategies[0]?.id || "awc-7-rp");
+  // Only the RP (2-month confirm) versions are offered; fall back to the full list if the feed has none.
+  const plans = useMemo(() => {
+    const rp = data.strategies.filter((s) => s.id.endsWith("-rp"));
+    return rp.length > 0 ? rp : data.strategies;
+  }, [data.strategies]);
+  const [selectedId, setSelectedId] = useState<string>(plans[0]?.id || "awc-7-rp");
   const [capital, setCapital] = useState<number>(100_000);
   const [capitalInput, setCapitalInput] = useState<string>("100,000");
   const [horizon, setHorizon] = useState<"2000" | "2006">("2000");
@@ -174,8 +179,8 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
   }, [data.as_of_date]);
 
   const strategy: IraStrategy = useMemo(
-    () => data.strategies.find((s) => s.id === selectedId) || data.strategies[0],
-    [data.strategies, selectedId],
+    () => plans.find((s) => s.id === selectedId) || plans[0],
+    [plans, selectedId],
   );
   const names = plain(strategy);
 
@@ -349,11 +354,11 @@ export function IraDashboardClient({ data }: { data: IraDashboardState }) {
       {/* Plan picker: every number on the page follows the selection */}
       <section className="space-y-3">
         <p className="text-sm text-desk-secondary">
-          {data.strategies.length} versions of the plan. Pick one and every number on this page follows. Not sure? Start with
-          the first.
+          {plans.length} versions of the plan. Pick one and every number on this page follows. Not sure? Start with the
+          first.
         </p>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          {data.strategies.map((s) => {
+        <div className={`grid grid-cols-2 gap-3 ${plans.length > 2 ? "xl:grid-cols-4" : ""}`}>
+          {plans.map((s) => {
             const active = s.id === strategy.id;
             const m = horizon === "2000" ? s.metrics_2000 : s.metrics_2006;
             const n = plain(s);
