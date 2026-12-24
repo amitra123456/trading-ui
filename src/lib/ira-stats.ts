@@ -154,94 +154,96 @@ export function upDownYears(yearly: IraYearlyPoint[]): UpDown {
   };
 }
 
-export interface DcaPoint {
+export interface SimPoint {
   date: string;
   invested: number;
   plan: number;
   spy: number;
 }
 
-export interface DcaResult {
+export interface SimSide {
+  end: number;
+  /** Yearly return on the money: plain compound growth with no deposits, money-weighted with them. */
+  returnPct: number;
+  /** Deepest month-end drop of the underlying series in the window (negative). */
+  dropPct: number;
+  /** Lowest account value against money put in, after the first year (null on shorter windows). */
+  lowPct: number | null;
+  lowAt: string;
+}
+
+export interface SimResult {
   deposits: number;
   invested: number;
-  planValue: number;
-  spyValue: number;
-  planReturn: number;
-  spyReturn: number;
-  planLow: number;
-  planLowAt: string;
-  spyLow: number;
-  spyLowAt: string;
-  series: DcaPoint[];
+  plan: SimSide;
+  spy: SimSide;
+  series: SimPoint[];
 }
 
-/** Money-weighted yearly return of equal deposits made at the given month indexes. */
-function depositReturn(depositIdx: number[], lastIdx: number, finalPerDollar: number): number {
-  let lo = -0.02;
-  let hi = 0.05;
-  for (let k = 0; k < 70; k++) {
-    const mid = (lo + hi) / 2;
-    let v = 0;
-    for (const i of depositIdx) v += Math.pow(1 + mid, lastIdx - i);
-    if (v < finalPerDollar) lo = mid;
-    else hi = mid;
-  }
-  return (Math.pow(1 + lo, 12) - 1) * 100;
-}
-
-/** Same deposit every `everyMonths` months from the first month of the curve, bought at month-end values. */
-export function dollarCostAverage(curve: IraCurvePoint[], amount: number, everyMonths: number): DcaResult | null {
+/**
+ * One-time investment at the first month of the curve plus an optional fixed deposit every
+ * `everyMonths` months after it, bought at month-end values. The S&P 500 gets the same cash flows.
+ */
+export function investSim(curve: IraCurvePoint[], initial: number, amount: number, everyMonths: number): SimResult | null {
   const last = curve.length - 1;
-  if (last < 12 || amount <= 0) return null;
+  if (last < 1) return null;
+  const adding = amount > 0 && everyMonths > 0;
   const depositIdx: number[] = [];
-  let planUnits = 0;
-  let spyUnits = 0;
-  let count = 0;
-  let planLow = Infinity;
-  let spyLow = Infinity;
-  let planLowAt = "";
-  let spyLowAt = "";
-  const series: DcaPoint[] = [];
-  curve.forEach((pt, i) => {
-    if (i < last && i % everyMonths === 0) {
-      planUnits += 1 / pt.strategy_mult;
-      spyUnits += 1 / pt.spy_mult;
-      count++;
-      depositIdx.push(i);
-    }
-    const plan = planUnits * pt.strategy_mult;
-    const spy = spyUnits * pt.spy_mult;
-    if (i >= 12) {
-      if (plan / count < planLow) {
-        planLow = plan / count;
-        planLowAt = pt.date;
+  const side = (key: "strategy_mult" | "spy_mult") => {
+    let units = initial / curve[0][key];
+    let invested = initial;
+    let low = Infinity;
+    let lowAt = "";
+    let peak = -Infinity;
+    let drop = 0;
+    const values: number[] = [];
+    const puts: number[] = [];
+    curve.forEach((pt, i) => {
+      if (adding && i > 0 && i < last && i % everyMonths === 0) {
+        units += amount / pt[key];
+        invested += amount;
+        if (key === "strategy_mult") depositIdx.push(i);
       }
-      if (spy / count < spyLow) {
-        spyLow = spy / count;
-        spyLowAt = pt.date;
+      const v = units * pt[key];
+      values.push(v);
+      puts.push(invested);
+      if (i >= 12 && invested > 0 && v / invested - 1 < low) {
+        low = v / invested - 1;
+        lowAt = pt.date;
       }
-    }
-    series.push({
-      date: pt.date,
-      invested: Math.round(count * amount),
-      plan: Math.round(plan * amount),
-      spy: Math.round(spy * amount),
+      peak = Math.max(peak, pt[key]);
+      drop = Math.min(drop, pt[key] / peak - 1);
     });
-  });
-  const planPer = planUnits * curve[last].strategy_mult;
-  const spyPer = spyUnits * curve[last].spy_mult;
+    return { values, puts, invested, low: low === Infinity ? null : low * 100, lowAt, drop: drop * 100 };
+  };
+  const a = side("strategy_mult");
+  const b = side("spy_mult");
+  const yearlyReturn = (final: number) => {
+    if (a.invested <= 0 || final <= 0) return 0;
+    let lo = -0.05;
+    let hi = 0.08;
+    for (let k = 0; k < 70; k++) {
+      const mid = (lo + hi) / 2;
+      let v = initial * Math.pow(1 + mid, last);
+      for (const i of depositIdx) v += amount * Math.pow(1 + mid, last - i);
+      if (v < final) lo = mid;
+      else hi = mid;
+    }
+    return (Math.pow(1 + lo, 12) - 1) * 100;
+  };
+  const planEnd = a.values[last];
+  const spyEnd = b.values[last];
   return {
-    deposits: count,
-    invested: count * amount,
-    planValue: planPer * amount,
-    spyValue: spyPer * amount,
-    planReturn: depositReturn(depositIdx, last, planPer),
-    spyReturn: depositReturn(depositIdx, last, spyPer),
-    planLow: (planLow - 1) * 100,
-    planLowAt,
-    spyLow: (spyLow - 1) * 100,
-    spyLowAt,
-    series,
+    deposits: depositIdx.length,
+    invested: a.invested,
+    plan: { end: planEnd, returnPct: yearlyReturn(planEnd), dropPct: a.drop, lowPct: a.low, lowAt: a.lowAt },
+    spy: { end: spyEnd, returnPct: yearlyReturn(spyEnd), dropPct: b.drop, lowPct: b.low, lowAt: b.lowAt },
+    series: curve.map((pt, i) => ({
+      date: pt.date,
+      invested: Math.round(a.puts[i]),
+      plan: Math.round(a.values[i]),
+      spy: Math.round(b.values[i]),
+    })),
   };
 }
 
