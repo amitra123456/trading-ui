@@ -1,0 +1,67 @@
+name: Refresh UMBL-RS Live JSON
+
+on:
+  schedule:
+    # Mon-Fri at 14:15 UTC (9:15 AM ET) and 21:45 UTC (4:45 PM EST / 5:45 PM EDT)
+    - cron: "15 14 * * 1-5"
+    - cron: "45 21 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pandas yfinance
+
+      - name: Generate live UMBL-RS JSON
+        run: python scripts/compute_todays_umb_scores.py --output public/data/umb_l_dc_live.json
+
+      - name: Commit updated JSON if market data changed
+        run: |
+          if python - <<'PY'
+          import json, subprocess, sys
+
+          def load_payload(raw_bytes):
+              obj = json.loads(raw_bytes.decode("utf-8"))
+              return {
+                  "version": obj.get("version"),
+                  "as_of_date": obj.get("as_of_date"),
+                  "macro": obj.get("macro"),
+                  "symbols": obj.get("symbols"),
+              }
+
+          try:
+              prev_bytes = subprocess.check_output(["git", "show", "HEAD:public/data/umb_l_dc_live.json"])
+              prev_payload = load_payload(prev_bytes)
+          except Exception:
+              sys.exit(0)  # Changed / missing previously
+
+          with open("public/data/umb_l_dc_live.json", "rb") as f:
+              curr_payload = load_payload(f.read())
+
+          sys.exit(1 if prev_payload == curr_payload else 0)
+          PY
+          then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add public/data/umb_l_dc_live.json
+            git commit -m "chore(data): auto-refresh UMBL-RS live JSON"
+            git push
+          else
+            git checkout -- public/data/umb_l_dc_live.json
+            echo "No market data changes detected (ignoring generated_at_utc)."
+          fi
