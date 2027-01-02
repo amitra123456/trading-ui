@@ -235,24 +235,24 @@ const TIER_META: Record<
   { label: string; range: string; text: string; bar: string; edge: string; pill: string }
 > = {
   full: {
-    label: "Full size",
-    range: "75–100% equity",
+    label: "Core (75–100%)",
+    range: "75–100% stock · 0–25% cash",
     text: "text-emerald-300",
     bar: "bg-emerald-400",
     edge: "border-l-emerald-400",
     pill: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
   },
   half: {
-    label: "Half size",
-    range: "45–74% equity",
+    label: "Reduced (45–74%)",
+    range: "45–74% stock · 26–55% cash",
     text: "text-amber-300",
     bar: "bg-amber-400",
     edge: "border-l-amber-400",
     pill: "border-amber-500/35 bg-amber-500/15 text-amber-300",
   },
   def: {
-    label: "Defensive",
-    range: "under 45% equity",
+    label: "Defensive (<45%)",
+    range: "0–44% stock · 56–100% cash",
     text: "text-rose-300",
     bar: "bg-rose-400",
     edge: "border-l-rose-400",
@@ -819,7 +819,7 @@ export function UmblTriageClient({
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => pick(item.sym)}
-                          className={`grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 rounded-lg border border-l-4 px-4 py-3 text-left transition-colors sm:grid-cols-[150px_1fr_96px] ${meta.edge} ${
+                          className={`grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 rounded-lg border border-l-4 px-4 py-3 text-left transition-colors sm:grid-cols-[150px_1fr_132px] ${meta.edge} ${
                             isSelected
                               ? "border-y-desk-accent border-r-desk-accent bg-desk-raised"
                               : "border-y-desk-border border-r-desk-border bg-desk-card hover:bg-desk-raised/60"
@@ -856,12 +856,14 @@ export function UmblTriageClient({
                             </div>
                           </div>
 
-                          <div className="order-2 w-24 text-right sm:order-3">
-                            <div className={`font-mono text-2xl font-bold leading-none tabular-nums ${meta.text}`}>
-                              {item.target}%
+                          <div className="order-2 w-32 text-right sm:order-3">
+                            <div className={`font-mono text-lg font-bold leading-none tabular-nums ${meta.text}`}>
+                              {item.target}% Stock
                             </div>
-                            <div className="mt-1 text-[11px] uppercase tracking-wider text-desk-tertiary">target</div>
-                            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-desk-bg">
+                            <div className="mt-1 font-mono text-[11px] tabular-nums text-desk-tertiary">
+                              {Math.max(0, 100 - item.target)}% Cash
+                            </div>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-desk-bg ring-1 ring-desk-border/60">
                               <div className={`h-full ${meta.bar}`} style={{ width: `${Math.max(0, Math.min(100, item.target))}%` }} />
                             </div>
                           </div>
@@ -904,8 +906,12 @@ export function UmblTriageClient({
             </div>
             <div className="flex shrink-0 items-start gap-3">
               <div className="text-right">
-                <div className={`font-mono text-4xl font-bold leading-none tabular-nums ${tier.text}`}>{selected.target}%</div>
-                <div className={`mt-1 text-xs font-semibold ${tier.text}`}>{tier.label}</div>
+                <div className={`font-mono text-2xl sm:text-3xl font-bold leading-none tabular-nums ${tier.text}`}>
+                  {selected.target}% Stock
+                </div>
+                <div className="mt-1 font-mono text-xs tabular-nums text-desk-secondary">
+                  {Math.max(0, 100 - selected.target)}% Cash · <span className={`font-sans font-semibold ${tier.text}`}>{tier.label}</span>
+                </div>
               </div>
               <button
                 type="button"
@@ -926,15 +932,15 @@ export function UmblTriageClient({
           </div>
           <div className="relative mt-1 h-4 text-[11px] text-desk-tertiary">
             <span className="absolute left-0">Defensive</span>
-            <span className="absolute left-[45%] pl-1">Half size · 45%</span>
-            <span className="absolute left-[75%] pl-1">Full · 75%</span>
+            <span className="absolute left-[45%] pl-1">Reduced · 45%</span>
+            <span className="absolute left-[75%] pl-1">Core · 75%</span>
           </div>
 
           {/* Decision */}
           <div className="mt-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-desk-tertiary">What to do today</div>
             <p className="mt-1.5 text-base font-semibold leading-snug text-desk-text">
-              Size {selected.sym} at {selected.target}% of a full position.
+              Hold {selected.target}% {selected.sym} stock · {Math.max(0, 100 - selected.target)}% cash.
             </p>
             <p className="mt-1.5 text-sm leading-relaxed text-desk-secondary">{buildPlainSummary(selected.sym, s)}</p>
             {signalDiffers(selected) && (
@@ -942,7 +948,7 @@ export function UmblTriageClient({
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 <span>
                   <strong>Signal and size differ.</strong> The {SIGNAL_LABEL[selected.signal].toLowerCase()} alone says
-                  “{s.posture}”. The allocation layer sets {selected.target}%
+                  “{s.posture}”. The allocation layer sets {selected.target}% stock / {Math.max(0, 100 - selected.target)}% cash
                   {s.hurdle_capped ? " because no re-entry hurdle has cleared" : ""}
                   {selected.signal === "wait" && s.secular_bull ? " and keeps a core position while the secular bull holds" : ""}.
                 </span>
