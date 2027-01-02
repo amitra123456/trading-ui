@@ -451,8 +451,63 @@ def fetch_ciovacco_display_macro(macro_df: pd.DataFrame) -> dict:
     }
 
 
-def compute_124_overlay(res: pd.DataFrame, spy_sec_bull: pd.Series) -> pd.DataFrame:
-    """Universal 1+2+4 overlay (SPY Secular + Re-Entry Hurdles + Causal 63D Empirical Odds)."""
+def fetch_ndx_lowq_series(period: str = "2y") -> pd.DataFrame:
+    """Fetch Nasdaq-100 constituent 52-week High/Low % breadth (HIGQ/LOWQ proxy)."""
+    tickers = [
+        "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "COST", "NFLX",
+        "AMD", "PEP", "ADBE", "LIN", "CSCO", "TMUS", "QCOM", "INTU", "TXN", "AMGN",
+        "ISRG", "CMCSA", "INTC", "AMAT", "BKNG", "HON", "VRTX", "MU", "ADP", "PANW",
+        "LRCX", "ADI", "GILD", "MELI", "SBUX", "MDLZ", "KLAC", "REGN", "SNPS", "CDNS",
+        "CRWD", "PYPL", "MAR", "ORLY", "CTAS", "CSX", "CEG", "MRVL", "FTNT", "ABNB",
+        "WDAY", "NXPI", "ADSK", "PCAR", "MNST", "CPRT", "AEP", "ROP", "PAYX", "ROST",
+        "KDP", "FAST", "ODFL", "CHTR", "EXC", "BKR", "EA", "VRSK", "XEL", "FANG",
+        "GEHC", "IDXX", "KHC", "CCEP", "CTSH", "DDOG", "DXCM", "TTD", "ZS", "TEAM",
+        "LULU", "ON", "CDW", "GFS", "ANSS", "BIIB", "ILMN", "MCHP", "MDB", "MRNA",
+        "PDD", "ARM", "APP", "PLTR", "MSTR", "AXON", "DASH", "SHOP", "WBD", "TTWO",
+    ]
+    try:
+        raw = yf.download(
+            tickers,
+            period=period,
+            interval="1d",
+            auto_adjust=False,
+            group_by="column",
+            threads=True,
+            progress=False,
+        )
+        if raw is None or raw.empty or not isinstance(raw.columns, pd.MultiIndex):
+            return pd.DataFrame()
+        H = raw["High"].copy()
+        L = raw["Low"].copy()
+        C = raw["Close"].copy()
+        for df_x in (H, L, C):
+            df_x.index = pd.to_datetime(df_x.index).tz_localize(None)
+        valid_252 = C.notna() & C.rolling(252, min_periods=200).count().ge(200)
+        roll_hi = H.rolling(252, min_periods=200).max()
+        roll_lo = L.rolling(252, min_periods=200).min()
+        n_valid = valid_252.sum(axis=1).replace(0, np.nan)
+        higq_pct = (((H >= roll_hi * 0.9999) & valid_252).sum(axis=1) / n_valid) * 100.0
+        lowq_pct = (((L <= roll_lo * 1.0001) & valid_252).sum(axis=1) / n_valid) * 100.0
+        out = pd.DataFrame({
+            "n_stocks": n_valid,
+            "HIGQ_pct": higq_pct,
+            "LOWQ_pct": lowq_pct,
+        })
+        out["LOWQ_ema5"] = out["LOWQ_pct"].ewm(span=5, adjust=False).mean()
+        out["LOWQ_max10"] = out["LOWQ_ema5"].rolling(10, min_periods=1).max()
+        out = out[out["n_stocks"] >= 60].dropna(subset=["LOWQ_ema5"])
+        return out
+    except Exception as exc:
+        print(f"Warning: LOWQ breadth fetch failed ({exc}); continuing without LOWQ overlay.")
+        return pd.DataFrame()
+
+
+def compute_124_overlay(
+    res: pd.DataFrame,
+    spy_sec_bull: pd.Series,
+    lowq_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Universal 1+2+4 overlay (SPY Secular + Re-Entry Hurdles + Causal 63D Empirical Odds + LOWQ V1_DangerTrim)."""
     idx = res.index
     c = res["Close"].astype(float)
     n = len(c)
@@ -502,7 +557,21 @@ def compute_124_overlay(res: pd.DataFrame, spy_sec_bull: pd.Series) -> pd.DataFr
     hist_n = np.zeros(n, dtype=int)
     target_w = np.zeros(n)
     hurdle_capped = np.zeros(n, dtype=bool)
+    lowq_trimmed = np.zeros(n, dtype=bool)
+    lowq_washout = np.zeros(n, dtype=bool)
     alloc_labels = []
+
+    has_lowq = lowq_df is not None and not lowq_df.empty
+    if has_lowq:
+        lq_al = lowq_df[["LOWQ_ema5", "LOWQ_max10"]].reindex(idx).ffill()
+        lq_ema5_arr = lq_al["LOWQ_ema5"].values
+        lq_max10_arr = lq_al["LOWQ_max10"].values
+    else:
+        lq_ema5_arr = np.full(n, np.nan)
+        lq_max10_arr = np.full(n, np.nan)
+    frag_arr = res["Frag_EMA5"].values.astype(float)
+    dd63_arr = res["DD63_Pct"].values.astype(float)
+    b_arr = res["B"].values.astype(float)
 
     prev_w = 1.0
     for i in range(n):
@@ -544,8 +613,25 @@ def compute_124_overlay(res: pd.DataFrame, spy_sec_bull: pd.Series) -> pd.DataFr
             t = max(prev_w, 0.50)
             capped = True
 
+        # Validated V1_DangerTrim: RS >= 50 & 5% < LOWQ_ema5 < 12% -> cap at 50%
+        lq_i = float(lq_ema5_arr[i]) if has_lowq else float("nan")
+        lq_m10_i = float(lq_max10_arr[i]) if has_lowq else float("nan")
+        trimmed = False
+        if math.isfinite(lq_i) and frag_arr[i] >= 50.0 and 5.0 < lq_i < 12.0 and t > 0.50:
+            t = 0.50
+            trimmed = True
+
+        # Display-only Washout Alert (does not override allocation)
+        washout = bool(
+            math.isfinite(lq_i)
+            and dd63_arr[i] <= -8.0
+            and (lq_i >= 12.0 or (math.isfinite(lq_m10_i) and lq_m10_i >= 12.0 and b_arr[i] >= 40.0))
+        )
+
         target_w[i] = t
         hurdle_capped[i] = capped
+        lowq_trimmed[i] = trimmed
+        lowq_washout[i] = washout
         prev_w = t
 
         pct = int(round(t * 100.0))
@@ -561,6 +647,8 @@ def compute_124_overlay(res: pd.DataFrame, spy_sec_bull: pd.Series) -> pd.DataFr
             lbl = "Cash / Full Defense"
         if capped:
             lbl = f"{lbl} (Hurdle Cap)"
+        if trimmed:
+            lbl = f"{lbl} (LOWQ Trim)"
         alloc_labels.append(lbl)
 
     return pd.DataFrame({
@@ -571,6 +659,8 @@ def compute_124_overlay(res: pd.DataFrame, spy_sec_bull: pd.Series) -> pd.DataFr
         "Hurdle_Fib_Pct": fib_retrace_pct,
         "Hurdle_Cleared": hurdle_cleared.astype(bool),
         "Hurdle_Capped": hurdle_capped,
+        "LOWQ_Danger_Trimmed": lowq_trimmed,
+        "LOWQ_Washout_Alert": lowq_washout,
         "Prob_DD5_63D": p_dd5,
         "Prob_DD10_63D": p_dd10,
         "Prob_DD20_63D": p_dd20,
@@ -601,6 +691,26 @@ def compute_umb_scores(symbols=None, days: int = 7, output_path: str | None = No
     common_start = macro.dropna().index[0]
     macro_trim = macro.loc[common_start:]
     display_macro = fetch_ciovacco_display_macro(macro_trim)
+    lowq_df = fetch_ndx_lowq_series(period="2y")
+    if not lowq_df.empty:
+        lq_last = lowq_df.iloc[-1]
+        lq_ema5_last = _safe_round(lq_last["LOWQ_ema5"], 2)
+        lq_pct_last = _safe_round(lq_last["LOWQ_pct"], 2)
+        hq_pct_last = _safe_round(lq_last["HIGQ_pct"], 2)
+        lq_n_last = int(lq_last["n_stocks"])
+        if lq_ema5_last >= 12.0:
+            lq_zone = "CAPITULATION"
+        elif lq_ema5_last > 5.0:
+            lq_zone = "DANGER"
+        elif lq_ema5_last > 3.0:
+            lq_zone = "ELEVATED"
+        else:
+            lq_zone = "CALM"
+        print(f"\nNasdaq-100 Breadth (LOWQ/HIGQ proxy, n={lq_n_last}): LOWQ={lq_pct_last:.2f}% | LOWQ_EMA5={lq_ema5_last:.2f}% ({lq_zone}) | HIGQ={hq_pct_last:.2f}%")
+    else:
+        lq_ema5_last = lq_pct_last = hq_pct_last = None
+        lq_n_last = 0
+        lq_zone = None
 
     sec_score_last = _safe_round(spy_sec_score.iloc[-1], 1)
     sec_bull_last = bool(spy_sec_bull.iloc[-1])
@@ -614,7 +724,7 @@ def compute_umb_scores(symbols=None, days: int = 7, output_path: str | None = No
     for sym in symbols:
         px = (spy_full if sym.upper() == "SPY" else fetch_ohlcv(sym, period="max")).loc[common_start:]
         res = compute_symbol_umb_v2(sym, px, macro_trim).dropna(subset=["U_ZeroMA_v2", "M_EMA5"])
-        overlay = compute_124_overlay(res, spy_sec_bull)
+        overlay = compute_124_overlay(res, spy_sec_bull, lowq_df=lowq_df)
         res = pd.concat([res, overlay], axis=1)
         tail = res.iloc[-days:]
 
@@ -661,12 +771,24 @@ def compute_umb_scores(symbols=None, days: int = 7, output_path: str | None = No
                 {"code": "P3", "label": "XLU/SPY Utilities Flight", "active": bool(last["L_P3"])},
                 {"code": "P4", "label": "IEF Treasury Flight-to-Safety", "active": bool(last["L_P4"])},
             ]
+            rs_ema5_last = _safe_round(last["Frag_EMA5"], 2)
+            lowq_macro_fields = {}
+            if lq_ema5_last is not None:
+                lowq_macro_fields = {
+                    "lowq_pct": lq_pct_last,
+                    "lowq_ema5": lq_ema5_last,
+                    "higq_pct": hq_pct_last,
+                    "lowq_universe_n": lq_n_last,
+                    "lowq_zone": lq_zone,
+                    "lowq_danger_trim_active": bool(rs_ema5_last >= 50.0 and 5.0 < lq_ema5_last < 12.0),
+                    "lowq_washout_macro": bool(lq_ema5_last >= 12.0),
+                }
             snapshot["macro"] = {
                 "vix": _safe_round(last["VIX"], 2),
                 "vix3m": _safe_round(last["VIX3M"], 2),
                 "vix_ratio": _safe_round(last["VIX_3M"], 2),
                 "hyg_lqd_3d_pct": _safe_round(last["Cred3D"], 2),
-                "rs_ema5": _safe_round(last["Frag_EMA5"], 2),
+                "rs_ema5": rs_ema5_last,
                 "rs_ema10": _safe_round(last["Frag_EMA10"], 2),
                 "rs_pillars": int(last["Frag_Pillars"]),
                 "rs_pillar_details": rs_pillar_details,
@@ -679,6 +801,7 @@ def compute_umb_scores(symbols=None, days: int = 7, output_path: str | None = No
                 "spy_ma200w": _safe_round(spy_ma200w.iloc[-1], 2),
                 "spy_ma200w_rising": bool(spy_ma200w_rising.iloc[-1]),
                 **display_macro,
+                **lowq_macro_fields,
             }
         snapshot["symbols"][sym] = {
             "close": _safe_round(last["Close"], 2),
@@ -719,6 +842,8 @@ def compute_umb_scores(symbols=None, days: int = 7, output_path: str | None = No
             "hurdle_fib_retrace_pct": _safe_round(last["Hurdle_Fib_Pct"], 1),
             "hurdle_cleared": bool(last["Hurdle_Cleared"]),
             "hurdle_capped": bool(last["Hurdle_Capped"]),
+            "lowq_danger_trimmed": bool(last["LOWQ_Danger_Trimmed"]),
+            "lowq_washout_alert": bool(last["LOWQ_Washout_Alert"]),
             "prob_dd5_63d_pct": _safe_round(last["Prob_DD5_63D"], 1),
             "prob_dd10_63d_pct": _safe_round(last["Prob_DD10_63D"], 1),
             "prob_dd20_63d_pct": _safe_round(last["Prob_DD20_63D"], 1),

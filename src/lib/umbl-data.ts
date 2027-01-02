@@ -45,6 +45,14 @@ export interface UmblMacroState {
   xlk_rsp_ratio?: number;
   xlk_rsp_sma50?: number;
   xlk_rsp_above_sma50?: boolean;
+  // Nasdaq-100 52-week High/Low breadth (LOWQ/HIGQ proxy)
+  lowq_pct?: number;
+  lowq_ema5?: number;
+  higq_pct?: number;
+  lowq_universe_n?: number;
+  lowq_zone?: "CALM" | "ELEVATED" | "DANGER" | "CAPITULATION" | string;
+  lowq_danger_trim_active?: boolean;
+  lowq_washout_macro?: boolean;
 }
 
 export interface UmblSymbolState {
@@ -87,6 +95,8 @@ export interface UmblSymbolState {
   hurdle_fib_retrace_pct?: number;
   hurdle_cleared?: boolean;
   hurdle_capped?: boolean;
+  lowq_danger_trimmed?: boolean;
+  lowq_washout_alert?: boolean;
   prob_dd5_63d_pct?: number;
   prob_dd10_63d_pct?: number;
   prob_dd20_63d_pct?: number;

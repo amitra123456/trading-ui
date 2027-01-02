@@ -668,6 +668,28 @@ export function UmblTriageClient({
               tone={macro.xlk_rsp_above_sma50 ? "text-desk-text" : "text-amber-300"}
             />
           )}
+          {typeof macro?.lowq_ema5 === "number" && (
+            <Stat
+              label="Nasdaq 52w lows"
+              value={`${macro.lowq_ema5.toFixed(1)}%`}
+              note={
+                macro.lowq_danger_trim_active
+                  ? "Danger Trim active (5–12%)"
+                  : macro.lowq_washout_macro
+                    ? "Washout Alert (≥12%)"
+                    : `LOWQ 5D EMA · ${(macro.lowq_zone ?? "calm").toLowerCase()}`
+              }
+              tone={
+                macro.lowq_danger_trim_active
+                  ? "text-rose-300"
+                  : macro.lowq_washout_macro
+                    ? "text-emerald-300"
+                    : macro.lowq_ema5 > 5
+                      ? "text-amber-300"
+                      : "text-desk-text"
+              }
+            />
+          )}
         </div>
 
         {macro && (
@@ -965,7 +987,21 @@ export function UmblTriageClient({
                 or retraces 61.8% of the drop (now {s.hurdle_fib_retrace_pct?.toFixed(1) ?? "—"}%).
               </p>
             )}
+            {s.lowq_danger_trimmed && (
+              <p className="mt-1 text-[13px] leading-relaxed text-rose-200">
+                <strong>LOWQ Danger Trim active:</strong> Size is capped at 50% because Red Swan is elevated (RS ≥ 50)
+                and Nasdaq 52-week lows are in the 5–12% breakdown zone.
+              </p>
+            )}
           </div>
+          {s.lowq_washout_alert && (
+            <div className="mt-3 flex gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-[13px] leading-relaxed text-emerald-100">
+              <span>
+                <strong>Washout Alert (display only):</strong> Nasdaq 52-week lows reached capitulation (LOWQ ≥ 12%)
+                during a ≥ 8% drawdown. Historical rebound odds are elevated, though this badge does not override target size.
+              </span>
+            </div>
+          )}
 
           <div className="mt-4">
             <Section title="Model gauges" summary={`${signalName(s.regime)}`} defaultOpen>
